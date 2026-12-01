@@ -8,7 +8,9 @@ DEM using the **structure-contour method**. The lines stop at faults, and the pl
 依**構造等高線原理**，由地層邊界露頭點（傾角、傾向、上下層代號）與 DEM 預判地層邊界線，遇斷層即停止並接於斷層上；
 編修後可與斷層一起產生地質圖。
 
-1.5 adds **unconformities**: give each boundary point a contact type (`contact` = C conformable, U overlap unconformity,
+1.5 adds a **point check** before tracing (*Check stratigraphic boundary points*: wrong unit codes, upper / lower swapped, contact types, attitudes against neighbouring points and bedding, with suggested fixes that are applied after review). 1.5 新增**檢核地層界線點**：追蹤前列出不合理的點位與建議修正，經使用者確認後再套用。
+
+1.5 also adds **unconformities**: give each boundary point a contact type (`contact` = C conformable, U overlap unconformity,
 I inset / cut-and-fill unconformity such as terraces and alluvium). 1.5 新增**不整合**：點位欄位 `contact` 填 C 整合、
 U 覆蓋不整合、I 嵌入不整合（階地、沖積層）；不整合先畫、截斷較舊的界線，並可由鄰近點位自動擬合不整合面的傾角。
 
@@ -16,8 +18,10 @@ U 覆蓋不整合、I 嵌入不整合（階地、沖積層）；不整合先畫�
 
 | Language / 語言 | Video / 影片 |
 |---|---|
-| 繁體中文 | [功能介紹與操作說明](https://youtu.be/5PLR4HU3O1w) |
-| English | [Introduction and step-by-step operation](https://youtu.be/risDZpzG0dE) |
+| 繁體中文 | [1.5 實作教學：範例 c22 逐步操作（檢核點位 → 預判線 → 地質圖 → 3D 模型與剖面）](https://youtu.be/Pe6jOgQQ1Mo) |
+| English | [1.5 tutorial: step by step on sample c22 (check points → trace → map → 3D model and sections)](https://youtu.be/n-wolRDxy5o) |
+| 繁體中文 | [1.4 功能介紹與操作說明](https://youtu.be/5PLR4HU3O1w) |
+| English | [1.4 introduction and step-by-step operation](https://youtu.be/risDZpzG0dE) |
 
 | # | Requirement / 需求 | Where |
 |---|---|---|
