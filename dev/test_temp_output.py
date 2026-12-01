@@ -23,7 +23,8 @@ class FB(QgsProcessingFeedback):
         msgs.append("WARN " + w)
 
 
-SAMPLE = os.path.join(os.path.dirname(HERE), "case")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sample_paths import SAMPLE  # noqa: E402  (dev/out/sample, from data/case_sample.zip)
 QgsProject.instance().read(os.path.join(SAMPLE, "case.qgz"))
 P = {l.name(): l for l in QgsProject.instance().mapLayers().values()}
 r = processing.run("autotracestrat:buildmodel3d", {

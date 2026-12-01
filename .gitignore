@@ -9,3 +9,4 @@ idea.txt
 *.gpkg-journal
 video/build/
 ref/
+dev/out/

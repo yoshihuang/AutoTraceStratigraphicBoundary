@@ -137,6 +137,20 @@ def section_polygons(res, sheet_x0, sheet_y0, ve):
         g = QgsGeometry()
         g.fromWkb(bytes(og.ExportToIsoWkb()))
         out.append((feat.GetField(0), g))
+    # clip to the ground profile: the units reach the topographic line exactly
+    prof = res.get("profile")
+    if prof is not None and len(prof) >= 2:
+        y0 = sheet_y0 - res["dz"] * ve
+        ring = [QgsPointXY(sheet_x0 + float(s), sheet_y0 + (float(z) - res["zbase"]) * ve) for s, z in prof]
+        ring += [QgsPointXY(sheet_x0 + float(prof[-1, 0]), y0), QgsPointXY(sheet_x0 + float(prof[0, 0]), y0)]
+        under = QgsGeometry.fromPolygonXY([ring])
+        clipped = []
+        from .geom_utils import polygon_parts
+        for u, g in out:
+            for c in polygon_parts(g.intersection(under)):
+                if c.area() > 0:
+                    clipped.append((u, c))
+        out = clipped
     return out
 
 

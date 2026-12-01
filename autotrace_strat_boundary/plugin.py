@@ -82,9 +82,11 @@ class AutoTraceStratBoundaryPlugin(object):
             self.actions.append(a)
             return a
 
+        add("check.svg", "act_check", self.run_check)
         add("trace.svg", "act_trace", self.run_trace)
         add("geology.svg", "act_geology", self.run_geology)
         add("model3d.svg", "act_model3d", self.run_model3d)
+        self.menu.insertAction(self.actions[1], self._apply_action(win))
         self.menu.addSeparator()
         add("sample.svg", "act_sample", self.download_sample)
         add("help.svg", "act_help", self.show_help)
@@ -124,6 +126,59 @@ class AutoTraceStratBoundaryPlugin(object):
             self.provider.refreshAlgorithms()
 
     # ------------------------------------------------------------------ actions
+    def _apply_action(self, win):
+        a = QAction(_icon("check.svg"), tr("act_apply"), win)
+        a.triggered.connect(self.run_apply)
+        self.actions.append(a)
+        return a
+
+    def _boundary_points(self):
+        pts = _find_layer(GEOM_POINT, ["Stratigraphic_Boundary"], ("dip", "unit_code_u"))
+        return pts or _find_layer(GEOM_POINT, ["Stratigraphic_Boundary", "boundary", "Attitude2", "地層界線"])
+
+    def run_check(self):
+        params = {}
+        pts = self._boundary_points()
+        dem = _find_layer("raster", ["DEM", "dtm", "topo"])
+        if dem is None:
+            rasters = [lyr for lyr in QgsProject.instance().mapLayers().values() if isinstance(lyr, QgsRasterLayer)]
+            dem = rasters[0] if rasters else None
+        faults = _find_layer(GEOM_LINE, ["faults", "fault", "斷層", "断层"])
+        folds = next((lyr for lyr in QgsProject.instance().mapLayers().values()
+                      if isinstance(lyr, QgsVectorLayer) and lyr.geometryType() == GEOM_LINE
+                      and any(k in lyr.name().lower() for k in ("fold", "褶皺", "褶皱"))), None)
+        # stratigraphic table: a geology map (or any layer) with unit_code and strat_order
+        # (temporary layers of an earlier run are empty after the project is reopened: skipped)
+        def _has_order(lyr):
+            names = lyr.fields().names()
+            if "unit_code" not in names or "strat_order" not in names or lyr.featureCount() == 0:
+                return False
+            return any(f["strat_order"] not in (None, "") and str(f["strat_order"]) != "NULL"
+                       for f in lyr.getFeatures())
+
+        table = next((lyr for lyr in QgsProject.instance().mapLayers().values()
+                      if isinstance(lyr, QgsVectorLayer) and _has_order(lyr)), None)
+        bedding = _find_layer(GEOM_POINT, ["bedding", "Attitude", "位態", "层理", "層理"])
+        if bedding is not None and pts is not None and bedding.id() == pts.id():
+            bedding = None
+        for key, lyr in (("POINTS", pts), ("DEM", dem), ("FAULTS", faults), ("FOLDS", folds), ("STRAT_TABLE", table),
+                         ("BEDDING", bedding)):
+            if lyr is not None:
+                params[key] = lyr.id()
+        self._open_algorithm_dialog("%s:checkboundarypoints" % PROVIDER_ID, params)
+
+    def run_apply(self):
+        params = {}
+        pts = self._boundary_points()
+        issues = next((lyr for lyr in QgsProject.instance().mapLayers().values()
+                       if isinstance(lyr, QgsVectorLayer) and {"src_fid", "apply", "check"} <= set(lyr.fields().names())),
+                      None)
+        if pts is not None:
+            params["POINTS"] = pts.id()
+        if issues is not None:
+            params["ISSUES"] = issues.id()
+        self._open_algorithm_dialog("%s:applypointfixes" % PROVIDER_ID, params)
+
     def run_trace(self):
         params = {}
         pts = _find_layer(GEOM_POINT, ["Stratigraphic_Boundary"], ("dip", "unit_code_u"))
@@ -140,6 +195,11 @@ class AutoTraceStratBoundaryPlugin(object):
             params["DEM"] = dem.id()
         if faults is not None:
             params["FAULTS"] = faults.id()
+        folds = next((lyr for lyr in QgsProject.instance().mapLayers().values()
+                      if isinstance(lyr, QgsVectorLayer) and lyr.geometryType() == GEOM_LINE
+                      and any(k in lyr.name().lower() for k in ("fold", "褶皺", "褶皱"))), None)
+        if folds is not None:
+            params["FOLDS"] = folds.id()
         self._open_algorithm_dialog("%s:tracestratboundary" % PROVIDER_ID, params)
 
     def _open_algorithm_dialog(self, alg_id, params):
@@ -167,8 +227,31 @@ class AutoTraceStratBoundaryPlugin(object):
             bnd = _find_layer(GEOM_LINE, ["predicted", "boundary", "預判", "预判", "予測"], ("unit_u", "unit_d"))
         faults = _find_layer(GEOM_LINE, ["faults", "fault", "斷層", "断层"])
         bedding = _find_layer(GEOM_POINT, ["bedding"], ("unit_code",))
-        geology = _find_layer(GEOM_POLYGON, ["geology"], ("unit_code",))
+        # the template is a curated map (names, order, colours); failing that, a map made by this tool (field qa)
+        # that has thicknesses (thick_m) entered, so they carry over to the new map (only names, thicknesses and
+        # style are taken from such a map)
+        geology, own = None, None
+        for lyr in QgsProject.instance().mapLayers().values():
+            if (isinstance(lyr, QgsVectorLayer) and lyr.geometryType() == GEOM_POLYGON
+                    and ("geology" in lyr.name().lower() or "地質" in lyr.name())):
+                names = [f.lower() for f in lyr.fields().names()]
+                if "unit_code" not in names:
+                    continue
+                if "qa" not in names:
+                    if "geology" in lyr.name().lower() and (geology is None or lyr.name().lower() == "geology"):
+                        geology = lyr
+                elif own is None and "thick_m" in names and any(
+                        f["thick_m"] not in (None, "") and str(f["thick_m"]) != "NULL" for f in lyr.getFeatures()):
+                    own = lyr
+        geology = geology or own
         dem = _find_layer("raster", ["DEM", "dtm", "topo"])
+        # attitudes for the unit thicknesses (thick_m): the boundary points used for tracing, else bedding
+        atts = (_find_layer(GEOM_POINT, ["Stratigraphic_Boundary", "Attitude2", "地層界線", "boundary"])
+                or _find_layer(GEOM_POINT, ["bedding", "Attitude", "位態"]))
+        if atts is not None:
+            params["ATTITUDES"] = atts.id()
+        if dem is not None:
+            params["DEM"] = dem.id()
         if bnd is not None:
             params["BOUNDARIES"] = bnd.id()
         if faults is not None:
@@ -201,8 +284,10 @@ class AutoTraceStratBoundaryPlugin(object):
         bnd = _find_layer(GEOM_POINT, ["Stratigraphic_Boundary"], ("dip", "unit_code_u"))
         sections = _find_layer(GEOM_LINE, ["section_line", "section", "剖面"])
         folds = _find_layer(GEOM_LINE, ["fold_axes", "fold", "褶皺", "褶皱"])
+        lines = (_find_layer(GEOM_LINE, ["修正", "修編", "edited", "编辑"], ("unit_u", "unit_d"))
+                 or _find_layer(GEOM_LINE, ["predicted", "boundary", "預判", "预判", "予測"], ("unit_u", "unit_d")))
         for key, lyr in (("GEOLOGY", geology), ("DEM", dem), ("FAULTS", faults), ("FOLDS", folds),
-                         ("ATTITUDES", bedding), ("ATTITUDES2", bnd), ("SECTIONS", sections)):
+                         ("ATTITUDES", bedding), ("ATTITUDES2", bnd), ("SECTIONS", sections), ("CONTACT_LINES", lines)):
             if lyr is not None:
                 params[key] = lyr.id()
         # drape the map as currently shown: the visible layers, in drawing order (top first)

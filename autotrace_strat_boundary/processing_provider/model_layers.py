@@ -76,7 +76,7 @@ def style(layer, name):
     elif name == "section_faults":
         layer.setRenderer(QgsSingleSymbolRenderer(QgsLineSymbol.createSimple(
             {"line_color": "#d62728", "line_width": "0.9"})))
-        _labels(layer, '"fault"', 9, True, "#d62728")
+        # fault names are in the section labels (kind = fault), at the upper end of each trace
     elif name == "section_frame":
         layer.setRenderer(QgsSingleSymbolRenderer(QgsLineSymbol.createSimple(
             {"line_color": "#000000", "line_width": "0.3"})))
@@ -90,7 +90,10 @@ def style(layer, name):
         bold_prop = compat._enum("QgsPalLayerSettings.Property.Bold", "QgsPalLayerSettings.Bold")
         props.setProperty(size_prop, QgsProperty.fromExpression(
             "CASE WHEN \"kind\" = 'title' THEN 12 WHEN \"kind\" = 'end' THEN 11 ELSE 8 END"))
-        props.setProperty(bold_prop, QgsProperty.fromExpression("\"kind\" IN ('title', 'end')"))
+        props.setProperty(bold_prop, QgsProperty.fromExpression("\"kind\" IN ('title', 'end', 'fault', 'fold')"))
+        color_prop = compat._enum("QgsPalLayerSettings.Property.Color", "QgsPalLayerSettings.Color")
+        props.setProperty(color_prop, QgsProperty.fromExpression(
+            "CASE WHEN \"kind\" = 'fault' THEN '#d62728' WHEN \"kind\" = 'fold' THEN '#1f4e9c' ELSE '#000000' END"))
         lab.setDataDefinedProperties(props)
         layer.setLabeling(QgsVectorLayerSimpleLabeling(lab))
     layer.triggerRepaint()

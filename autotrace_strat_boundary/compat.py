@@ -54,6 +54,7 @@ FIELD_ANY = _enum("Qgis.ProcessingFieldParameterDataType.Any", "QgsProcessingPar
 FIELD_NUMERIC = _enum("Qgis.ProcessingFieldParameterDataType.Numeric", "QgsProcessingParameterField.Numeric")
 
 # wkb types
+WKB_POINT = _enum("Qgis.WkbType.Point", "QgsWkbTypes.Point")
 WKB_LINESTRING = _enum("Qgis.WkbType.LineString", "QgsWkbTypes.LineString")
 WKB_MULTILINESTRING = _enum("Qgis.WkbType.MultiLineString", "QgsWkbTypes.MultiLineString")
 WKB_MULTIPOLYGON = _enum("Qgis.WkbType.MultiPolygon", "QgsWkbTypes.MultiPolygon")

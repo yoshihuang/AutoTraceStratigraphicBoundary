@@ -92,6 +92,68 @@ polygons without any other information.</p>
 <p class="note">If you <b>reverse the direction</b> of a line while editing, swap L/R as well. If you draw a new line,
 fill in <code>unit_u</code>, <code>unit_d</code> and, if you know it, <code>upper_side</code>.</p>
 
+<h3 id="contact">2.5 Contact types and unconformities</h3>
+<p>The point layer can have a field <code>contact</code> that tells what kind of contact each boundary point is.
+<b>Always enter the true younger unit as <code>unit_code_u</code> and the older one as <code>unit_code_d</code></b>;
+do not swap them to make a line come out right.</p>
+<table class="grid">
+<tr><th>contact</th><th>Type</th><th>Where the younger unit is</th><th>Examples</th></tr>
+<tr><td><b>C</b> (empty, 0)</td><td>Conformable (bedding)</td><td>Above the bedding plane</td><td>Bedding within one sequence</td></tr>
+<tr><td><b>U</b> (1)</td><td>Overlap unconformity</td><td><b>Above</b> the unconformity, often on high ground, can cover large areas</td><td>Terrace cover on tilted strata, angular unconformity</td></tr>
+<tr><td><b>I</b> (2)</td><td>Inset unconformity (cut-and-fill)</td><td><b>Below</b> the reference surface, filling a valley, on the lower ground</td><td>Alluvium, low terrace deposits</td></tr>
+</table>
+<ul>
+<li><b>Drawing order</b>: inset unconformities (I) → overlap unconformities (U) → bedding contacts (C); within a type the
+younger surface first. A line drawn later is cut where it meets an earlier unconformity line, and <b>only the part inside the
+younger unit is removed</b>; the part still in older rocks on the other side is kept (a bedding line crossing a valley loses
+the piece under the alluvium, both valley sides are kept). Only a younger unconformity cuts an older line.</li>
+<li><b>One unconformity surface</b>: unconformity points with the same upper unit and contact type (in one fault block) form one
+surface, whatever the unit below. The unconformity line is split where other lines end on it, and each piece gets its
+<code>unit_d</code> from the points on it or from the bedding line that meets it.</li>
+<li><b>Fitted dip</b>: when an unconformity point has no dip (empty or 0) and <i>Fit</i> is checked, a plane through the point
+is fitted by least squares to the elevations of the nearest points of the same surface, giving dip and dip direction
+(written to the log). Points in a row along a valley give the slope along the valley and none across it; without
+neighbours the surface stays horizontal.</li>
+<li>The younger unit of an inset unconformity lies below the surface, so its <code>upper_side</code> is the opposite of a
+bedding contact. This is correct; do not change it.</li>
+</ul>
+<div class="fig"><img src="../img/fig8_unconformity.png" width="740"><br>
+<span class="cap">Figure 8 – Unconformity samples c21 and c22 (from geomap-workbench; <i>c21</i>, <i>c22</i> in the sample download).
+Blue points: conformable (C), red: overlap unconformity (U), orange: inset unconformity (I). (a) c21: Z1–Z3 cap the hills as outliers on an angular
+unconformity over the tilted A1–A5. (b) Without contact types (as in 1.4): 79 % agreement with the original map;
+(c) with contact types and fitted dips: 99 %. (d) c22: Y1–Y2 on M1–M5, folded and cut by fault F1, with alluvium Qa added in the valley (inset unconformity, not in the original case). (e) 53 % (Qa 0 %); (f) 99 % (Qa 96 %).
+In c22 there is no point north of the anticline nose, so the M4 / M3 lines do not close there and need editing.</span></div>
+<div class="fig"><img src="../img/fig9_unconformity_section.png" width="640"><br>
+<span class="cap">Figure 9 – Section A–A′ of the 3D model built from the predicted c21 map: the Z series lies on the tilted A series
+across an angular unconformity, where the A bedding is cut off.</span></div>
+
+<h3 id="inset">2.6 Characteristics of an inset unconformity</h3>
+<p>In an inset (cut-and-fill) unconformity a river first cuts down into older rocks and makes a valley, then younger sediment
+fills the valley. The younger unit is set <i>into</i> the older rocks instead of lying on top of them.</p>
+<table class="grid">
+<tr><th>Feature</th><th>Inset unconformity</th><th>Overlap unconformity</th></tr>
+<tr><td>Younger unit</td><td>Beside and below the older rocks, filling a hollow</td><td>On top of the older rocks</td></tr>
+<tr><td>Topography of the younger unit</td><td><b>Lower</b> (valley floor, low terrace)</td><td>Higher (plateau, hilltop)</td></tr>
+<tr><td>Shape of the contact</td><td>Concave valley floor with steep valley walls</td><td>Broad, gently inclined</td></tr>
+<tr><td>Extent</td><td>Confined to valleys, follows the river</td><td>Can cover large areas</td></tr>
+<tr><td>Thickness</td><td>Limited by the valley depth, thinning to the edges</td><td>More uniform</td></tr>
+</table>
+<ul>
+<li><b>Terrace risers</b>: the contact usually lies at the foot of a terrace riser or valley wall.</li>
+<li><b>The contact roughly follows a contour line</b>: the top of the fill (terrace tread, floodplain) is nearly flat, so the
+contact runs along a contour and falls downstream with the valley.</li>
+<li><b>Lower is younger</b>: younger terraces lie lower and the youngest alluvium is on the valley floor, the opposite of the
+usual "higher is younger".</li>
+<li><b>No younger unit on the divides</b>: the fill occurs only in valleys and does not cross ridges.</li>
+</ul>
+<p>The plugin therefore intersects the topography with the surface through the contact elevation (falling downstream after
+fitting) and takes <b>the ground below the surface</b> as the younger unit. The geological map gives such a unit
+<code>kind</code> = <code>fill</code>; in the 3D model it exists only inside its map polygons, from the ground down to a given
+depth (<code>thick_m</code>, 20 m if empty, 45° walls), instead of spreading as a horizontal layer under the whole area.</p>
+<p class="note">If your data have upper and lower units swapped to make the lines come out right, enter the true younger and
+older units again and set <code>contact</code> = I. Overlap and inset surfaces are rarely horizontal (terraces fall downstream,
+later tilting), so place several points along each contact to let the fit find the slope.</p>
+
 <h2 id="geology">3. How the geological map is built</h2>
 <ol>
 <li><b>Polygonize</b> – boundary lines, faults and the map frame are noded and turned into polygons. A line end that
@@ -119,13 +181,37 @@ disagree, usually a gap or a crossing), <i>propagated</i> (inferred across a lin
 <table class="grid">
 <tr><th>Layer</th><th>Type</th><th>Fields (defaults)</th></tr>
 <tr><td>Boundary outcrop points</td><td>Point</td><td><code>dip</code> (0–90°), <code>dip_dir</code> (0–360°, or strike with the right-hand
-rule), <code>unit_code_u</code> (upper unit), <code>unit_code_d</code> (lower unit), <code>overturned</code> (0/1, optional)</td></tr>
+rule), <code>unit_code_u</code> (upper unit), <code>unit_code_d</code> (lower unit), <code>overturned</code> (0/1, optional), <code>contact</code> contact type (C / U / I, optional)</td></tr>
 <tr><td>DEM</td><td>Raster (GDAL file)</td><td>Projected CRS in metres. The resolution controls the line detail.</td></tr>
 <tr><td>Faults</td><td>Line</td><td>Any fields. They should reach the map frame or another fault to split blocks.</td></tr>
 <tr><td>Unit sample points (optional)</td><td>Point</td><td><code>unit_code</code></td></tr>
 <tr><td>Template (optional)</td><td>Polygon</td><td><code>unit_code, unit_name, strat_order, series, thick_m, kind</code></td></tr>
 </table>
 <p>Layers may use different CRSs; they are reprojected to the DEM CRS (tracing) or to the boundary-line CRS (geology).</p>
+
+<h3 id="check">4.1 Checking the boundary points (before tracing)</h3>
+<p>Field or interpreted boundary points often carry typos in unit codes, reversed upper and lower units, contact types that disagree with the stratigraphic table or mistyped attitudes, which bend the structure contours the wrong way. Run <i>Check stratigraphic boundary points</i> before tracing: it lists the issues and suggestions and changes nothing.</p><ol><li>Run <i>Check stratigraphic boundary points</i> with the points and the DEM, optionally a stratigraphic table (a geology map or any layer with <code>unit_code</code>, <code>strat_order</code>, <code>series</code>, <code>kind</code>), faults, fold axial traces and bedding attitudes. Points are compared only within one fault block, attitudes only on one fold limb.</li><li>Review the output layer (red = error, orange = warning, blue = info; labelled with the check code) and set <code>apply</code> = 1 to use the suggestion (<code>sug_*</code> fields), 2 to delete the point, 0 to leave it.</li><li>Run <i>Apply accepted check suggestions</i>: it writes a corrected copy of the points (field <code>qc_fix</code> lists the checks applied); trace with the copy. The original layer is not changed.</li></ol><p>The tracing tool also runs a quick check (without a table) and warns in the log about doubtful points.</p>
+<table class="grid">
+<tr><th>Check</th><th>Severity</th><th>Meaning</th><th>Suggestion</th></tr>
+<tr><td>A1</td><td>error</td><td>Upper or lower unit missing</td><td>—</td></tr>
+<tr><td>A2</td><td>error</td><td>Unit code not in the stratigraphic table</td><td>the closest code giving a known contact</td></tr>
+<tr><td>A3</td><td>error</td><td>Upper and lower unit the same</td><td>—</td></tr>
+<tr><td>A4</td><td>error</td><td>Upper unit older than the lower one</td><td>swap</td></tr>
+<tr><td>A5</td><td>warning</td><td>Conformable contact with units missing between</td><td>— (fault or pinch-out?)</td></tr>
+<tr><td>B1</td><td>warning</td><td>Contact C between two series</td><td>U, or correct the table</td></tr>
+<tr><td>B2</td><td>warning</td><td>Contact U inside one series</td><td>C, or correct the table</td></tr>
+<tr><td>B3</td><td>warning</td><td>Upper unit a valley fill (kind fill) but contact not I</td><td>I, or correct the table</td></tr>
+<tr><td>B4</td><td>error</td><td>Contact type not understood</td><td>C</td></tr>
+<tr><td>C1</td><td>error</td><td>Conformable point without a valid attitude</td><td>—</td></tr>
+<tr><td>D1</td><td>warning</td><td>Attitude differs from nearby points of the same contact</td><td>their median attitude</td></tr>
+<tr><td>D2</td><td>warning</td><td>Younger contacts nearby below the bedding plane, older ones above</td><td>dip direction + 180° (if that explains them)</td></tr>
+<tr><td>D3</td><td>warning</td><td>Height predicted by the neighbours' bedding planes misses the point (three-point problem)</td><td>— (check position, attitude, units)</td></tr>
+<tr><td>D4</td><td>warning</td><td>Attitude differs from the bedding measured nearby (bedding layer needed)</td><td>their median attitude</td></tr>
+<tr><td>E1</td><td>warning</td><td>Unconformity point off the surface of its neighbours of the same contact</td><td>—</td></tr>
+<tr><td>F1</td><td>info</td><td>Duplicate or too close points</td><td>apply = 2 deletes one</td></tr>
+<tr><td>G1</td><td>warning</td><td>Table unit used by no point (code typo?)</td><td>—</td></tr>
+</table>
+<p>For issues where the points disagree with the table (B1, B3) the table may be the wrong one: correct whichever is wrong.</p>
 
 <h2 id="steps">5. Step-by-step with the sample project</h2>
 <ol>
@@ -142,12 +228,18 @@ Then save the layer to a GeoPackage (right-click ▸ <i>Make Permanent</i>), bec
 <i>bedding</i> (unit sample points) and <i>geology</i> (template) are pre-filled. Click <b>Run</b>.</li>
 <li>Check the <code>qa</code> field and the <i>Unclosed boundary ends</i> layer, fix the lines, and run step 4 again if needed.</li>
 <li><b>Build 3D geological model and sections…</b> – the dialog is pre-filled with the geology, <i>DEM</i>, <i>faults</i>, <i>fold_axes</i>, <i>bedding</i>, <i>Stratigraphic_Boundary</i>, <i>section_line</i> and the visible layers to drape. Choose an <b>output folder</b> and a file-name prefix and click <b>Run</b>. The sections open in a <b>new QGIS window</b> (your project stays open and unchanged) and the 3D model opens in the web browser.</li>
+<li><b>Unconformity samples</b>: the downloaded folder also holds <i>c21/c21.qgz</i> (angular unconformity and outliers) and
+<i>c22/c22.qgz</i> (folds and a fault below an unconformity), from geomap-workbench (Figure 8). Their point layer
+<i>Stratigraphic_Boundary</i> has a <code>contact</code> field. Trace with <i>Contact type field</i> = <code>contact</code> and
+<i>Fit</i> checked, build the map, and compare it with the original <i>geology</i> layer.</li>
 </ol>
 
 <h2 id="params">6. Parameters</h2>
 <h3>Trace predicted boundary lines</h3>
 <table class="grid">
 <tr><th>Parameter</th><th>Meaning</th></tr>
+<tr><td>Contact type field</td><td>C conformable / U overlap unconformity / I inset unconformity (0 / 1 / 2 and words in English, Chinese or Japanese are also accepted). Empty: all conformable, as in 1.4.</td></tr>
+<tr><td>Fit the attitude of unconformity points</td><td>Unconformity points with no dip (empty or 0) get dip and dip direction fitted to the elevations of neighbouring points (on by default).</td></tr>
 <tr><td>Azimuth field contains</td><td>Dip direction, or strike (right-hand rule: dip direction = strike + 90°).</td></tr>
 <tr><td>Method</td><td><i>Join points of the same boundary</i> (default) or <i>Each point on its own plane</i>.</td></tr>
 <tr><td>Join loose ends … closer than</td><td>Maximum gap (map units) between free ends of the same boundary that is closed with a straight segment. 0 = off. Ends on faults or the map frame are never joined.</td></tr>
@@ -169,7 +261,7 @@ Then save the layer to a GeoPackage (right-click ▸ <i>Make Permanent</i>), bec
 <h2 id="fields">7. Output fields</h2>
 <table class="grid">
 <tr><th>Layer</th><th>Field</th><th>Content</th></tr>
-<tr><td rowspan="8">Predicted boundary lines</td><td>bnd_id</td><td>Line number</td></tr>
+<tr><td rowspan="9">Predicted boundary lines</td><td>bnd_id</td><td>Line number</td></tr>
 <tr><td>unit_u / unit_d</td><td>Upper / lower unit code</td></tr>
 <tr><td>upper_side</td><td>L / R – side of the upper unit along the line direction</td></tr>
 <tr><td>block_id</td><td>Fault block number</td></tr>
@@ -177,7 +269,8 @@ Then save the layer to a GeoPackage (right-click ▸ <i>Make Permanent</i>), bec
 <tr><td>pt_ids</td><td>Their feature ids</td></tr>
 <tr><td>method</td><td>blend / individual</td></tr>
 <tr><td>length_m</td><td>Length</td></tr>
-<tr><td rowspan="3">Geology</td><td>unit_code … kind</td><td>Same schema as the sample <i>geology</i> layer</td></tr>
+<tr><td>contact</td><td>Contact type C / U / I</td></tr>
+<tr><td rowspan="3">Geology</td><td>unit_code … kind</td><td>Same schema as the sample <i>geology</i> layer; <code>kind</code> = fill for the younger unit of an inset unconformity; <code>series</code> + 1 above an overlap unconformity</td></tr>
 <tr><td>qa</td><td>ok / conflict / propagated / unassigned</td></tr>
 <tr><td>area_m2</td><td>Area</td></tr>
 </table>
@@ -204,6 +297,11 @@ meshes, so volumes are computed (<code>volume_m3</code>).</li>
 <span class="cap">Fig. 5 – 3D model of the sample: plunging anticline (O1 core) offset by fault F1; terrain draped with the geological map.</span></div>
 <div class="fig"><img src="../img/fig6_section.png" width="620"><br>
 <span class="cap">Fig. 6 – Geological section A–A' of the sample (V.E. ×1), x = distance from the start, y = elevation.</span></div>
+<p><b>Unconformities</b>: a change of <code>series</code> in the geological map is an unconformity; a younger series lies
+above its base surface. Units with <code>kind</code> = <code>fill</code> (valley fills of inset unconformities) are modelled from
+the ground down to a given depth (<code>thick_m</code>, default 20 m). In attitude layers with a <code>contact</code> field,
+U / I points are not used as bedding attitudes.</p>
+<p><b>Unknown contacts are not drawn</b>: when no data shows two adjacent units of a series in contact (no map contact off the faults, and no boundary line, boundary point or borehole with that pair), the units below that contact are drawn only where they connect to their own outcrop at the ground of the section without crossing a fault that offsets the layers; elsewhere (beneath the younger units, beneath valley fills, across faults) they and the contact are left blank. The blank area is bounded by bedding and fault surfaces, never by vertical cuts. The log lists these contacts. The 3D solids are not affected.</p>
 <h3>8.2 Parameters</h3>
 <table class="grid">
 <tr><th>Parameter</th><th>Meaning</th></tr>
@@ -213,8 +311,10 @@ meshes, so volumes are computed (<code>volume_m3</code>).</li>
 <tr><td>Section lines</td><td>One section per line (field <code>name</code>, e.g. A-A'). Empty: one section across the strike.</td></tr>
 <tr><td>Vertical exaggeration</td><td>Of the section sheet.</td></tr>
 <tr><td>Cell size / model depth</td><td>0 = automatic (1/40 of the map width; depth 35 % of the width below the lowest ground). Smaller cells give smoother but larger files.</td></tr>
-<tr><td>Use the unit thicknesses (advanced)</td><td>Fixes the spacing of the interfaces to <code>thick_m</code> instead of solving it from the contacts.</td></tr>
-<tr><td>Fold axial traces (trend, plunge, type, name)</td><td>At a fold hinge the bedding contains the fold axis, so points along every axial trace become attitude constraints (trend empty = along the trace, plunge empty = 0). Fold axes are drawn in the 3D viewer, marked on the sections and saved as <code>fold_axes_3d</code>.</td></tr>
+<tr><td>Use the unit thicknesses (advanced, on by default)</td><td>The interfaces are spaced by <code>thick_m</code> (thicknesses estimated from the outcrop widths where it is empty), the sections are drawn with these thicknesses and, if the oldest unit has <code>thick_m</code>, nothing is drawn below its base. The model then also keeps the units at constant thickness where there are no attitudes (in the direction of the nearest attitudes), and where the units at the ground clearly disagree with the map, points are added and the field solved again, so units cut by a fault at the ground also appear on both sides of it in the sections. When the map is built again, a previous map with <code>thick_m</code> entered can be the template: its thicknesses and unit names carry over (strat_order, series and kind are still derived from the lines).</td></tr>
+<tr><td>Fold axial traces (trend, plunge, type, name)</td><td>At a fold hinge the bedding contains the fold axis, so points along every axial trace become attitude constraints (trend empty = along the trace, plunge empty = 0). The type is read from the type, name or note field (anticline / syncline, 背斜 / 向斜); when it is known the limbs are constrained too: beds dip away from an anticline and towards a syncline, with the dip measured on that limb; a limb without attitudes is not constrained. Without a name field, <code>Name</code> / <code>名稱</code> is used. Fold axes are drawn in the 3D viewer, named on the sections (fault names too) and saved as <code>fold_axes_3d</code>.</td></tr>
+<tr><td>Faults (rules of Bennison, Simpson and Lisle)</td><td>The downthrow side is read from the map (the side with the younger units beside the fault); the type from the fault record (reverse / thrust / normal), normal when not stated, as in the books. Missing dips: 80° normal, 45° reverse (advanced); missing dip directions: a normal fault dips towards the downthrow side, a reverse fault towards the upthrow side. A solved offset opposite to the map (hanging wall down = normal, up = reverse) is not used. A fault that only displaces the older strata does not offset the younger series. In sections a fault is drawn only through the units it displaces: it stops at an unconformable cover it does not offset, and valley fills / terraces are crossed only where the map shows the fault cutting them.</td></tr>
+<tr><td>Borehole contacts (optional)</td><td>One point per contact: depth below the collar (or elevation), upper and lower unit; used as interface constraints (three-point problems).</td></tr>
 <tr><td>Map layers draped on the terrain</td><td>Default: the layers visible in QGIS. They are rendered and draped on the terrain of the 3D viewer and the OBJ file, and saved as <code>*_map.png</code> + <code>.pgw</code>.</td></tr>
 <tr><td>Output folder, file-name prefix, 3D CAD formats</td><td>Everything is written to one folder: <code>prefix.gpkg</code>, <code>prefix_viewer.html</code>, <code>prefix_section_&lt;name&gt;.qgz</code> (one per section), <code>prefix_map.png</code> + <code>.pgw</code> and the ticked CAD formats: DXF (polyface meshes, one layer per unit), OBJ + MTL (colours, textured terrain), STL (one file per unit).</td></tr>
 </table>
@@ -242,6 +342,8 @@ slopes. Check the lines against field observations and aerial photos.</li>
 <li>A fault must reach the map frame or another fault to separate two blocks. Otherwise it only cuts lines.</li>
 <li>Use a projected CRS in metres. Geographic DEMs are rejected.</li>
 <li>Large DEMs: only the window of each fault block (or of the maximum extension) is read.</li>
+<li><b>3D model and sections</b>: when two groups of units never share a boundary line on the map (for example Miocene and Pleistocene units separated only by faults or alluvium), the tool cannot tell whether an unconformity lies between them; set the <code>series</code> field of the geological map yourself (larger numbers above an unconformity). Fix the point data when <i>Build geological map</i> warns about lines with the same upper and lower unit, unit codes that are in no polygon (typing errors) or units that are both U and I. Where the map shows a unit of an older series, the model puts no younger series, so the sections agree with the map at the ground.</li>
+<li><b>Unit thickness <code>thick_m</code> is optional</b>: when it is empty, the minimum thickness of a unit is estimated from its outcrop width on the map and the attitudes (written to the log and to thickness_estimated_m in model_info), and used only for units whose top or base does not crop out. Small outcrops or units cut by faults can give poor estimates; thicknesses from the explanatory notes of the geological map can be entered instead.</li>
 </ul>
 <p class="foot">License: GNU GPL v2 or later.</p>
 </body>

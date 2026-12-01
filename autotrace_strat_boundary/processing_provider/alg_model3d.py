@@ -37,6 +37,7 @@ from ..compat import is_null
 from ..core import export3d, model_inputs as mi, model_outputs as mo, model_writer as mw
 from ..core.geom_utils import line_parts, polygon_parts
 from ..core.model3d import Fault, GeoModel, Unit
+from ..core.tracer import CONTACT_C, extend_covered_faults, parse_contact
 from ..i18n import current_language, tr
 from .alg_trace import ICON_DIR, _advanced, existing_field
 
@@ -78,6 +79,7 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
     F_DIP = "FAULT_DIP_FIELD"
     F_DIPDIR = "FAULT_DIPDIR_FIELD"
     F_DEFAULT_DIP = "FAULT_DEFAULT_DIP"
+    F_DEFAULT_DIP_REV = "FAULT_DEFAULT_DIP_REVERSE"
     ATT = "ATTITUDES"
     A_DIP = "ATT_DIP_FIELD"
     A_AZ = "ATT_AZIMUTH_FIELD"
@@ -90,6 +92,12 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
     B_OVER = "ATT2_OVERTURNED_FIELD"
     AZ_TYPE = "AZIMUTH_TYPE"
     SECTIONS = "SECTIONS"
+    CONTACT_LINES = "CONTACT_LINES"
+    BOREHOLES = "BOREHOLES"
+    BH_DEPTH = "BH_DEPTH_FIELD"
+    BH_ELEV = "BH_ELEV_FIELD"
+    BH_UPPER = "BH_UPPER_FIELD"
+    BH_LOWER = "BH_LOWER_FIELD"
     S_NAME = "SECTION_NAME_FIELD"
     CELL = "CELL_SIZE"
     DEPTH = "MODEL_DEPTH"
@@ -154,8 +162,10 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
         P(QgsProcessingParameterField(self.F_DIP, tr("m_fdip"), "dip", self.FAULTS, compat.FIELD_NUMERIC, optional=True))
         P(QgsProcessingParameterField(self.F_DIPDIR, tr("m_fdipdir"), "dip_dir", self.FAULTS, compat.FIELD_NUMERIC,
                                       optional=True))
-        P(_advanced(QgsProcessingParameterNumber(self.F_DEFAULT_DIP, tr("m_fdefault"), compat.NUM_DOUBLE, 60.0,
+        P(_advanced(QgsProcessingParameterNumber(self.F_DEFAULT_DIP, tr("m_fdefault"), compat.NUM_DOUBLE, 80.0,
                                                  minValue=1.0, maxValue=90.0)))
+        P(_advanced(QgsProcessingParameterNumber(self.F_DEFAULT_DIP_REV, tr("m_fdefault_rev"), compat.NUM_DOUBLE,
+                                                 45.0, minValue=1.0, maxValue=90.0)))
         P(QgsProcessingParameterFeatureSource(self.FOLDS, tr("m_folds"), [compat.TYPE_VECTOR_LINE], optional=True))
         P(QgsProcessingParameterField(self.FO_TREND, tr("m_ftrend"), "trend", self.FOLDS, compat.FIELD_NUMERIC,
                                       optional=True))
@@ -181,14 +191,26 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
                                       optional=True))
         P(QgsProcessingParameterEnum(self.AZ_TYPE, tr("p_azimuth_type"), [tr("opt_dipdir"), tr("opt_strike")],
                                      False, 0))
+        P(QgsProcessingParameterFeatureSource(self.BOREHOLES, tr("m_boreholes"), [compat.TYPE_VECTOR_POINT],
+                                              optional=True))
+        P(QgsProcessingParameterField(self.BH_DEPTH, tr("m_bh_depth"), "depth", self.BOREHOLES, compat.FIELD_NUMERIC,
+                                      optional=True))
+        P(_advanced(QgsProcessingParameterField(self.BH_ELEV, tr("m_bh_elev"), "elev", self.BOREHOLES,
+                                                compat.FIELD_NUMERIC, optional=True)))
+        P(QgsProcessingParameterField(self.BH_UPPER, tr("m_bh_upper"), "unit_u", self.BOREHOLES, compat.FIELD_ANY,
+                                      optional=True))
+        P(QgsProcessingParameterField(self.BH_LOWER, tr("m_bh_lower"), "unit_d", self.BOREHOLES, compat.FIELD_ANY,
+                                      optional=True))
         P(QgsProcessingParameterFeatureSource(self.SECTIONS, tr("m_sections"), [compat.TYPE_VECTOR_LINE],
+                                              optional=True))
+        P(QgsProcessingParameterFeatureSource(self.CONTACT_LINES, tr("m_contact_lines"), [compat.TYPE_VECTOR_LINE],
                                               optional=True))
         P(QgsProcessingParameterField(self.S_NAME, tr("m_sname"), "name", self.SECTIONS, compat.FIELD_ANY,
                                       optional=True))
         P(QgsProcessingParameterNumber(self.VE, tr("m_ve"), compat.NUM_DOUBLE, 1.0, minValue=0.1, maxValue=20.0))
         P(QgsProcessingParameterNumber(self.CELL, tr("m_cell"), compat.NUM_DOUBLE, 0.0, minValue=0.0))
         P(QgsProcessingParameterNumber(self.DEPTH, tr("m_depth"), compat.NUM_DOUBLE, 0.0, minValue=0.0))
-        P(_advanced(QgsProcessingParameterBoolean(self.USE_THICK, tr("m_usethick"), False)))
+        P(_advanced(QgsProcessingParameterBoolean(self.USE_THICK, tr("m_usethick"), True)))
         P(QgsProcessingParameterMultipleLayers(self.DRAPE, tr("m_drape"), compat.TYPE_MAP_LAYER, optional=True))
         P(_advanced(QgsProcessingParameterNumber(self.DRAPE_PX, tr("m_drape_px"), compat.NUM_INT, 2048,
                                                  minValue=256, maxValue=8192)))
@@ -216,12 +238,17 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
             return []
         unit_f = existing_field(src, self.parameterAsString(parameters, f_unit, context))
         over_f = existing_field(src, self.parameterAsString(parameters, f_over, context))
+        contact_f = existing_field(src, "contact")
         xf = QgsCoordinateTransform(src.sourceCrs(), crs, context.transformContext())
         out = []
+        n_unconf = 0
         for feat in src.getFeatures():
             g = feat.geometry()
             dip, az = _num(feat[dip_f]), _num(feat[az_f])
             if g is None or g.isEmpty() or dip is None or az is None:
+                continue
+            if contact_f and parse_contact(None if is_null(feat[contact_f]) else feat[contact_f]) != CONTACT_C:
+                n_unconf += 1  # unconformity points are not bedding attitudes
                 continue
             g.transform(xf)
             p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
@@ -236,6 +263,30 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
             if ui is None:
                 ui = mi.unit_at(polys, pidx, p.x(), p.y())
             out.append((p.x(), p.y(), float(topo(p.x(), p.y())), n[0], n[1], n[2], ui))
+        if n_unconf:
+            feedback.pushInfo(tr("m_msg_skip_unconf", n=n_unconf, layer=src.sourceName()))
+        return out
+
+    @staticmethod
+    def _unit_samples(geoms, code_idx, units, topo, extent, size, max_pts=400):
+        """{unit index: (n, 3) ground points on a grid inside the unit's map polygons} (bedded units only)."""
+        cell = size / 150.0
+        gt = (extent[0], cell, 0.0, extent[3], 0.0, -cell)
+        shape = (int(math.ceil((extent[3] - extent[1]) / cell)), int(math.ceil((extent[2] - extent[0]) / cell)))
+        out = {}
+        for code, ui in code_idx.items():
+            if units[ui].kind != "sed":
+                continue
+            m = mi.rasterize_mask([g for g, c in geoms if c == code], gt, shape)
+            r, c = np.nonzero(m)
+            if len(r) < 5:
+                continue
+            if len(r) > max_pts:
+                k = np.linspace(0, len(r) - 1, max_pts).astype(int)
+                r, c = r[k], c[k]
+            x = gt[0] + (c + 0.5) * cell
+            y = gt[3] - (r + 0.5) * cell
+            out[ui] = np.column_stack([x, y, topo(x, y)])
         return out
 
     def prepareAlgorithm(self, parameters, context, feedback):  # noqa: N802
@@ -307,7 +358,9 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
         log(tr("m_msg_cell", cell="%.1f" % cell))
         topo = mi.read_topography(dem.source(), self.parameterAsInt(parameters, self.BAND, context), extent,
                                   None if dem.crs() == crs else crs.toWkt(), max_cells=400)
-        depth = self.parameterAsDouble(parameters, self.DEPTH, context) or 0.35 * size
+        # default depth: 4 x the relief (at least 1000 m), at most 0.35 x the map size
+        depth = self.parameterAsDouble(parameters, self.DEPTH, context) or min(
+            0.35 * size, max(1000.0, 4.0 * (topo.max - topo.min)))
         zbase = topo.min - depth
 
         # faults
@@ -318,23 +371,120 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
             fd = existing_field(fsrc, self.parameterAsString(parameters, self.F_DIP, context))
             fa = existing_field(fsrc, self.parameterAsString(parameters, self.F_DIPDIR, context))
             dflt = self.parameterAsDouble(parameters, self.F_DEFAULT_DIP, context)
-            names = [f.name() for f in fsrc.fields()]
+            dflt_rev = self.parameterAsDouble(parameters, self.F_DEFAULT_DIP_REV, context)
+            fname = next((f.name() for f in fsrc.fields() if f.name().lower() in ("name", "名稱", "fault_name")), "")
+            ftext = [f.name() for f in fsrc.fields()]  # type / note / code may tell normal or reverse
+            # pieces of the same fault (same name and attitude) that join end to end are merged into one fault,
+            # so a fault digitized in many short pieces is not modelled as many faults
+            pieces = []
             for k, feat in enumerate(fsrc.getFeatures()):
                 g = feat.geometry()
                 if g is None or g.isEmpty():
                     continue
                 g.transform(xf)
                 fault_geoms.append(g)
-                nm = str(feat["name"]) if "name" in names and not is_null(feat["name"]) else "F%d" % (k + 1)
-                dip = _num(feat[fd], dflt) if fd else dflt
+                nm = str(feat[fname]).strip() if fname and not is_null(feat[fname]) else "F%d" % (k + 1)
+                dip = _num(feat[fd]) if fd else None
                 dd = _num(feat[fa]) if fa else None
-                for j, tr_pts in enumerate(mi.trace_xy(g)):
-                    if len(tr_pts) >= 2:
-                        faults.append(Fault(nm if j == 0 else "%s_%d" % (nm, j + 1), tr_pts, dip, dd, topo))
+                kind = mi.fault_kind(*[feat[t] for t in ftext if not is_null(feat[t])])
+                pieces.extend(((nm, dip, dd, kind), part) for part in line_parts(g))
+            # the type of a fault is that of its name: one piece marked reverse (e.g. with a sawtooth symbol note)
+            # makes the whole fault reverse
+            kinds = {}
+            for (nm, _d, _a, kind), _p in pieces:
+                if kind:
+                    kinds[nm] = mi.FAULT_REVERSE if mi.FAULT_REVERSE in (kind, kinds.get(nm)) else kind
+            pieces = [((nm, d_, a_, kinds.get(nm)), g) for (nm, d_, a_, _k), g in pieces]
+            # a fault ending at a younger cover (overlap unconformity) continues beneath it: its end is extended
+            # to the next fault or the map edge, so it still offsets the older units there
+            sed_series = [u.series for u in units if u.kind == "sed"]
+            base_sid = min(sed_series) if sed_series else 1
+            # (younger series above an overlap unconformity; thin valley fills / terraces are not covers here)
+            cover_polys = [g for g, ui in polys if units[ui].kind == "sed" and units[ui].series > base_sid]
+            covers = []
+            if cover_polys:  # outline of the whole cover (no inner contacts between cover units)
+                outline = QgsGeometry.unaryUnion(cover_polys).convertToType(compat.GEOM_LINE, True)
+                if outline is not None and not outline.isEmpty():
+                    covers = [outline]
+            fcell0 = max(size / 2000.0, 2.0)
+            ext_parts, n_ext = extend_covered_faults([p for _, p in pieces], covers, ext, fcell0,
+                                                     max(5.0 * fcell0, 30.0))
+            if n_ext and len(ext_parts) == len(pieces):
+                log(tr("m_msg_fault_covered", n=n_ext))
+                pieces = [(key, g) for (key, _), g in zip(pieces, ext_parts)]
+            groups = {}
+            for key, g in pieces:
+                groups.setdefault(key, []).append(g)
+            n_pieces = sum(len(v) for v in groups.values())
+            # Bennison ch. 5 / Simpson: the younger beds lie on the downthrow side; a normal fault dips towards the
+            # downthrow side (conventionally 80-85 degrees when its dip is not known), a reverse fault towards the
+            # upthrow side at a lower angle. The map gives the downthrow side, the type comes from the fault
+            # record (normal when not stated, as in the books); missing dips and dip directions follow from them.
+            side_dist = max(2.0 * fcell0, 0.02 * size, 30.0)
+            series_polys = {}
+            for g, ui in polys:
+                if units[ui].kind == "sed" and units[ui].series > base_sid:
+                    series_polys.setdefault(units[ui].series, []).append(g)
+            series_union = {sid: QgsGeometry.unaryUnion(gl) for sid, gl in series_polys.items()}
+            unit_polys = {}
+            for g, ui in polys:
+                unit_polys.setdefault(ui, []).append(g)
+            unit_union = {ui: QgsGeometry.unaryUnion(gl) for ui, gl in unit_polys.items()}
+            n_derived = 0
+            for (nm, dip, dd, kind), gs in groups.items():
+                merged = QgsGeometry.unaryUnion(gs).mergeLines() if len(gs) > 1 else gs[0]
+                traces = [t for t in mi.trace_xy(merged) if len(t) >= 2]
+                for j, tr_pts in enumerate(traces):
+                    ys = mi.younger_side(tr_pts, polys, pidx, units, side_dist)
+                    rx, ry = mi.trace_right_normal(tr_pts)
+                    k_ = kind or mi.FAULT_NORMAL
+                    dip_j = dip if dip is not None else (dflt_rev if k_ == mi.FAULT_REVERSE else dflt)
+                    dd_j = dd
+                    if dd_j is None and ys:
+                        # normal: dips towards the younger (downthrow) side; reverse: towards the older side
+                        toward = ys if k_ == mi.FAULT_NORMAL else -ys
+                        dd_j = math.degrees(math.atan2(toward * rx, toward * ry)) % 360.0
+                        n_derived += 1
+                    flt = Fault(nm if j == 0 else "%s_%d" % (nm, j + 1), tr_pts, dip_j, dd_j, topo)
+                    flt.label = nm  # the name shown; the internal name stays unique per piece
+                    flt.kind = k_
+                    if ys:
+                        hx, hy = flt.dip_vec  # horizontal direction of the hanging wall
+                        flt.sense = 1 if (hx * ys * rx + hy * ys * ry) > 0 else -1
+                    tl = QgsGeometry.fromPolylineXY([QgsPointXY(x, y) for x, y in tr_pts])
+                    flt.series_cut = {base_sid} | {sid for sid, u in series_union.items()
+                                                   if tl.intersection(u).length() > 2.0 * fcell0}
+                    # units the fault trace cuts on the map (valley fills / terraces are cut only if the map
+                    # shows the fault crossing them)
+                    flt.units_cut = {ui for ui, ug in unit_union.items() if tl.intersection(ug).length() > 2.0 * fcell0}
+                    faults.append(flt)
+            if n_pieces != len(faults):
+                log(tr("m_msg_fault_merge", n=n_pieces, m=len(faults)))
+            if faults:
+                log(tr("m_msg_fault_rules", n=len(faults), d=n_derived,
+                       s=sum(1 for f in faults if f.sense), dn="%g" % dflt, dr="%g" % dflt_rev))
 
+        # valley fills are often narrow: their outline is rasterized on a grid finer than the topography
+        fcell = max(size / 2000.0, 2.0)
+        fgt = (extent[0], fcell, 0.0, extent[3], 0.0, -fcell)
+        fshape = (int(math.ceil((extent[3] - extent[1]) / fcell)), int(math.ceil((extent[2] - extent[0]) / fcell)))
+        fills = {code_idx[c]: (mi.rasterize_mask([g for g, cc in geoms if cc == c], fgt, fshape), fgt)
+                 for c in codes if units[code_idx[c]].kind == "fill"}
+        if fills:
+            log(tr("m_msg_fills", units=", ".join(units[i].code for i in fills)))
+        # map conditioning of unconformities: a younger series is absent in every column where the map shows a
+        # unit of an older series at the ground (it was eroded there), so the model and sections honour the map
+        sed_sids = sorted({u.series for u in units if u.kind == "sed"})
+        covers = {}
+        for sid in sed_sids[1:]:
+            older = [g for g, cc in geoms if units[code_idx[cc]].kind == "sed" and units[code_idx[cc]].series < sid]
+            if older:
+                covers[sid] = (~mi.rasterize_mask(older, fgt, fshape), fgt)
+        if covers:
+            log(tr("m_msg_eroded", n=len(covers)))
         model = GeoModel(units, topo, extent, zbase, faults,
                          {code_idx[c]: [r for g, cc in geoms if cc == c for r in mi.rings_of(g)]
-                          for c in codes if units[code_idx[c]].kind == "ign"}, log=log)
+                          for c in codes if units[code_idx[c]].kind == "ign"}, log=log, fills=fills, covers=covers)
         strike = self.parameterAsEnum(parameters, self.AZ_TYPE, context) == 1
         grads = self._attitudes(parameters, context, self.ATT, self.A_DIP, self.A_AZ, self.A_UNIT, self.A_OVER,
                                 crs, topo, code_idx, polys, pidx, strike, feedback)
@@ -348,7 +498,18 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
             fp = existing_field(osrc, self.parameterAsString(parameters, self.FO_PLUNGE, context))
             fy = existing_field(osrc, self.parameterAsString(parameters, self.FO_TYPE, context))
             fn = existing_field(osrc, self.parameterAsString(parameters, self.FO_NAME, context))
+            if not fn:
+                fn = next((f.name() for f in osrc.fields() if f.name().lower() in ("name", "名稱", "fold_name")), "")
+            text_fields = [f.name() for f in osrc.fields()]  # type / name / note / code may tell the fold sense
+            # folds constrain the oldest series (the folded strata below the unconformities): a constraint that falls
+            # on a valley fill or a cover unit of a younger series is given to the youngest unit of that series
+            sed = [u for u in units if u.kind == "sed"]
+            base_sid = min(u.series for u in sed) if sed else 1
+            base_top = max((i for i, u in enumerate(units) if u.kind == "sed" and u.series == base_sid),
+                           key=lambda i: units[i].order, default=None)
+            real = list(grads)
             n_fold_pts = 0
+            n_sense = 0
             for k, feat in enumerate(osrc.getFeatures()):
                 g = feat.geometry()
                 if g is None or g.isEmpty():
@@ -357,20 +518,89 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
                 trend = _num(feat[ft]) if ft else None
                 plunge = _num(feat[fp], 0.0) if fp else 0.0
                 kind = str(feat[fy]) if fy and not is_null(feat[fy]) else ""
-                name = str(feat[fn]) if fn and not is_null(feat[fn]) else (kind or "fold %d" % (k + 1))
+                nm = str(feat[fn]).strip() if fn and not is_null(feat[fn]) else ""
+                sense = mi.fold_sense(kind, *[feat[t] for t in text_fields if not is_null(feat[t])])
+                if not kind and sense:
+                    kind = tr("m_fold_anticline") if sense > 0 else tr("m_fold_syncline")
+                name = nm or kind or "fold %d" % (k + 1)
+                n_sense += bool(sense)
                 traces = mi.trace_xy(g)
-                pts = mi.fold_constraints(traces, trend, plunge, topo, cell * 2.0, polys, pidx)
+                pts = mi.fold_constraints(traces, trend, plunge, topo, cell * 2.0, polys, pidx, sense=sense, real=real)
+                pts = [p[:6] + ((p[6] if p[6] is not None and units[p[6]].kind == "sed" and
+                                 units[p[6]].series == base_sid else base_top),) for p in pts]
                 n_fold_pts += len(pts)
                 grads += pts
                 folds.append(dict(name=name, kind=kind, trend=trend, plunge=plunge, traces=traces, geom=g))
             log(tr("m_msg_folds", n=len(folds), p=n_fold_pts))
+            if n_sense:
+                log(tr("m_msg_fold_limbs", n=n_sense))
         contacts = mi.contacts_from_geology(polys, fault_geoms, topo, cell * 0.75, cell * 0.5)
+        n_map_contacts = len(contacts)
+        # boreholes (three-point problems, depth to a contact): each record is a contact between two units at a
+        # depth below the collar (ground from the DEM) or at a given elevation
+        bsrc = self.parameterAsSource(parameters, self.BOREHOLES, context)
+        if bsrc is not None:
+            fdep = existing_field(bsrc, self.parameterAsString(parameters, self.BH_DEPTH, context))
+            fel = existing_field(bsrc, self.parameterAsString(parameters, self.BH_ELEV, context))
+            fup = existing_field(bsrc, self.parameterAsString(parameters, self.BH_UPPER, context))
+            flo = existing_field(bsrc, self.parameterAsString(parameters, self.BH_LOWER, context))
+            n_bh = 0
+            if (fdep or fel) and fup and flo:
+                xf = QgsCoordinateTransform(bsrc.sourceCrs(), crs, context.transformContext())
+                for feat in bsrc.getFeatures():
+                    g = feat.geometry()
+                    if g is None or g.isEmpty() or is_null(feat[fup]) or is_null(feat[flo]):
+                        continue
+                    ua, ub = code_idx.get(str(feat[fup]).strip()), code_idx.get(str(feat[flo]).strip())
+                    if ua is None or ub is None:
+                        continue
+                    g.transform(xf)
+                    p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
+                    z = _num(feat[fel]) if fel else None
+                    if z is None and fdep:
+                        d = _num(feat[fdep])
+                        if d is None:
+                            continue
+                        z = float(topo(p.x(), p.y())) - d
+                    if z is None:
+                        continue
+                    contacts.append((p.x(), p.y(), z, ua, ub))
+                    n_bh += 1
+            log(tr("m_msg_boreholes", n=n_bh))
         log(tr("m_msg_inputs", u=len(units), c=len(contacts), a=len(grads), f=len(faults)))
+        # contacts shown by the data (map contacts off the faults, boreholes, boundary points): in the sections, a
+        # contact between adjacent units that no data shows is not drawn (nor the units below it)
+        known = mi.known_contact_pairs(polys, fault_geoms, max(size / 2000.0, 2.0) * 2.0)
+        lsrc = self.parameterAsSource(parameters, self.CONTACT_LINES, context)
+        if lsrc is not None:  # predicted / edited boundary lines (unit_u above unit_d)
+            fu3 = next((n for n in ("unit_u", "unit_code_u", "U_Stratum") if lsrc.fields().indexOf(n) >= 0), "")
+            fl3 = next((n for n in ("unit_d", "unit_code_d", "D_Stratum") if lsrc.fields().indexOf(n) >= 0), "")
+            if fu3 and fl3:
+                for feat in lsrc.getFeatures():
+                    a_, b_ = code_idx.get(str(feat[fu3]).strip()), code_idx.get(str(feat[fl3]).strip())
+                    if a_ is not None and b_ is not None and a_ != b_:
+                        known.add(frozenset((a_, b_)))
+        known |= {frozenset((c[3], c[4])) for c in contacts[n_map_contacts:]}
+        asrc2 = self.parameterAsSource(parameters, self.ATT2, context)
+        if asrc2 is not None:
+            fu2 = existing_field(asrc2, self.parameterAsString(parameters, self.B_UNIT, context))
+            fl2 = next((n for n in ("unit_code_d", "unit_d", "D_Stratum", "lower") if asrc2.fields().indexOf(n) >= 0), "")
+            if fu2 and fl2:
+                for feat in asrc2.getFeatures():
+                    a_, b_ = code_idx.get(str(feat[fu2]).strip()), code_idx.get(str(feat[fl2]).strip())
+                    if a_ is not None and b_ is not None and a_ != b_:
+                        known.add(frozenset((a_, b_)))
+        model.known_pairs = known
+        model.map_unit = lambda x, y: mi.unit_at(polys, pidx, x, y)  # unit on the map (sections: outcrops)
+        unk = mo.unknown_interfaces(model)
+        if unk:
+            log(tr("m_msg_unknown_contacts", p=", ".join("%s/%s" % (units[b].code, units[a].code) for _s, a, b in unk)))
         feedback.setProgress(5)
         if feedback.isCanceled():
             return {}
         try:
-            model.build(contacts, grads, self.parameterAsBool(parameters, self.USE_THICK, context))
+            model.build(contacts, grads, self.parameterAsBool(parameters, self.USE_THICK, context),
+                        unit_samples=self._unit_samples(geoms, code_idx, units, topo, extent, size))
         except ValueError as e:
             raise QgsProcessingException(str(e))
         for w in model.warnings:
@@ -451,12 +681,15 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
         W.add("units_3d", mw.wkb_type("mpz"), [("unit_code", "s"), ("unit_name", "s"), ("strat_order", "d"),
                                               ("series", "i"), ("kind", "s"), ("color", "s"), ("n_tri", "i"),
                                               ("volume_m3", "d")], rows)
+        def ucode(i):  # unit below a horizon; none below the base of a younger series (unconformity)
+            return units[i].code if i is not None else "unconformity"
+
         W.add("horizons_3d", mw.wkb_type("mpz"), [("series", "i"), ("unit_below", "s"), ("unit_above", "s"),
                                                  ("level", "d"), ("color", "s")],
               [(mw.geom_from_wkb(mw.triangles_wkb(v, f)),
-                [sid, units[b].code, units[a].code, lv, units[a].color]) for sid, b, a, lv, v, f in hz])
+                [sid, ucode(b), units[a].code, lv, units[a].color]) for sid, b, a, lv, v, f in hz])
         W.add("faults_3d", mw.wkb_type("mpz"), [("name", "s"), ("dip", "d")],
-              [(mw.geom_from_wkb(mw.triangles_wkb(v, f)), [fl.name, fl.dip]) for fl, v, f in fplanes])
+              [(mw.geom_from_wkb(mw.triangles_wkb(v, f)), [fl.label, fl.dip]) for fl, v, f in fplanes])
         trows = []
         for ui in sorted(set(tu.tolist())):
             if ui < 0:
@@ -486,9 +719,20 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
             prof = res["profile"]
             sp_rows.append((QgsGeometry.fromPolylineXY(
                 [QgsPointXY(sx0 + s, sy0 + (z - res["zbase"]) * ve) for s, z in prof]), [sec.name]))
+            labelled = set()
+            tick_f = max(sec.length, (res["ztop"] - res["zbase"]) * ve) * 0.03
             for flt, run in res["faults"]:
                 sf_rows.append((QgsGeometry.fromPolylineXY(
-                    [QgsPointXY(sx0 + s, sy0 + (z - res["zbase"]) * ve) for s, z in run]), [sec.name, flt.name]))
+                    [QgsPointXY(sx0 + s, sy0 + (z - res["zbase"]) * ve) for s, z in run]), [sec.name, flt.label]))
+                # name above the upper end of the trace (once per fault): above the ground like the fold names
+                # where the fault reaches the ground, next to the trace where it stays at depth
+                if flt.label not in labelled:
+                    labelled.add(flt.label)
+                    s_t, z_t = max(run, key=lambda p: p[1])
+                    zg = float(np.interp(s_t, res["profile"][:, 0], res["profile"][:, 1]))
+                    up = tick_f * 1.4 if z_t >= zg - 2.0 * res["dz"] else tick_f * 0.6
+                    lb_rows.append((QgsGeometry.fromPointXY(QgsPointXY(sx0 + s_t, sy0 + (z_t - res["zbase"]) * ve + up)),
+                                    [sec.name, flt.label, "fault"]))
             sec_geom = QgsGeometry.fromPolylineXY([QgsPointXY(*p) for p in sec.pts])
             for fo in folds:
                 cross = sec_geom.intersection(fo["geom"])
@@ -551,6 +795,9 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
                      ("attitudes", str(len(grads))), ("faults", str(len(faults))), ("folds", str(len(folds)))]
         for S in model.series:
             info_rows.append(("series_%s_levels" % S.sid, ", ".join("%.2f" % v for v in S.levels if v > -1e11)))
+        if getattr(model, "est_thick", None):
+            info_rows.append(("thickness_estimated_m", ", ".join("%s %.0f" % (units[i].code, t)
+                                                                for i, t in sorted(model.est_thick.items()))))
         for k, w in enumerate(model.warnings):
             info_rows.append(("warning_%d" % (k + 1), w))
         W.add("model_info", mw.wkb_type("none"), [("key", "s"), ("value", "s")], [(None, r) for r in info_rows])
@@ -561,7 +808,7 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
         meshes = [dict(name="unit_%s" % units[ui].code, color=units[ui].color, verts=v, faces=f)
                   for ui, (v, f) in solids.items()]
         meshes += [dict(name="fault_%s" % fl.name, color="#d62728", verts=v, faces=f) for fl, v, f in fplanes]
-        meshes += [dict(name="horizon_%s_%s" % (units[b].code, units[a].code), color=units[a].color, verts=v, faces=f)
+        meshes += [dict(name="horizon_%s_%s" % (ucode(b), units[a].code), color=units[a].color, verts=v, faces=f)
                    for sid, b, a, lv, v, f in hz]
         meshes.append(dict(name="terrain", color="#c8b48c", verts=tv, faces=tf))
         polylines = []
@@ -607,9 +854,9 @@ class BuildModel3DAlgorithm(QgsProcessingAlgorithm):
         center = ((extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0)
         vmesh = [mw.viewer_mesh("solid", units[ui].name, units[ui].color, v, f, center, unit=units[ui].code)
                  for ui, (v, f) in view_solids.items()]
-        vmesh += [mw.viewer_mesh("horizon", "%s/%s" % (units[a].code, units[b].code), units[a].color, v, f, center)
+        vmesh += [mw.viewer_mesh("horizon", "%s/%s" % (units[a].code, ucode(b)), units[a].color, v, f, center)
                   for sid, b, a, lv, v, f in hz]
-        vmesh += [mw.viewer_mesh("fault", fl.name, "#d62728", v, f, center) for fl, v, f in fplanes]
+        vmesh += [mw.viewer_mesh("fault", fl.label, "#d62728", v, f, center) for fl, v, f in fplanes]
         tcols = np.array([mw.hex_rgb(units[u].color) if u >= 0 else (200, 200, 200) for u in tu], dtype=np.uint8)
         vmesh.append(mw.viewer_mesh("terrain", "terrain", "#ffffff", tv, tf, center, face_colors=tcols))
         lang = current_language()

@@ -6,6 +6,6 @@ from qgis.core import QgsApplication
 qgs = QgsApplication([], False)
 qgs.initQgis()
 sys.path.append(os.path.join(QgsApplication.pkgDataPath(), "python", "plugins"))
-SAMPLE = os.path.join(os.path.dirname(HERE), "case")
+from sample_paths import SAMPLE, SAMPLE_DIRS, SAMPLE_ROOT, SAMPLE_ZIP  # noqa: E402,F401
 GPKG = os.path.join(SAMPLE, "data.gpkg")
 DEM = os.path.join(SAMPLE, "DEM.tif")

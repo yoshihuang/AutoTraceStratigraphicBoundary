@@ -15,6 +15,7 @@ from qgis.core import (
     QgsProcessingParameterFeatureSource,
     QgsProcessingParameterField,
     QgsProcessingParameterNumber,
+    QgsProcessingParameterRasterLayer,
     QgsProcessingParameterVectorLayer,
     QgsRectangle,
 )
@@ -22,7 +23,9 @@ from qgis.PyQt.QtGui import QIcon
 
 from .. import compat
 from ..compat import is_null
-from ..core.geology_builder import BoundaryLine, GeologyBuilder, stratigraphic_order
+from ..core.geology_builder import (BoundaryLine, GeologyBuilder, boundary_warnings, stratigraphic_order,
+                                    unit_kinds_and_series)
+from ..core.tracer import DemGrid, unit_thicknesses_from_lines
 from ..i18n import tr
 from .alg_trace import ICON_DIR, _advanced, existing_field
 from .styles import StylePostProcessor
@@ -53,10 +56,16 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
     UPPER = "UPPER_FIELD"
     LOWER = "LOWER_FIELD"
     SIDE = "SIDE_FIELD"
+    CONTACT = "CONTACT_FIELD"
     FAULTS = "FAULTS"
     EXTENT = "EXTENT"
     UNIT_POINTS = "UNIT_POINTS"
     UNIT_FIELD = "UNIT_POINT_FIELD"
+    ATTITUDES = "ATTITUDES"
+    ATT_DIP = "ATT_DIP_FIELD"
+    ATT_DIR = "ATT_DIPDIR_FIELD"
+    T_DEM = "DEM"
+    THICK_OVERWRITE = "THICK_OVERWRITE"
     TEMPLATE = "TEMPLATE"
     TEMPLATE_FIELD = "TEMPLATE_FIELD"
     SNAP = "SNAP_TOLERANCE"
@@ -102,6 +111,11 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
             )
         )
         self.addParameter(
+            QgsProcessingParameterField(
+                self.CONTACT, tr("p_contact"), "contact", self.BOUNDARIES, compat.FIELD_ANY, optional=True
+            )
+        )
+        self.addParameter(
             QgsProcessingParameterFeatureSource(
                 self.FAULTS, tr("p_faults"), [compat.TYPE_VECTOR_LINE], optional=True
             )
@@ -128,6 +142,15 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
                 optional=True,
             )
         )
+        self.addParameter(QgsProcessingParameterFeatureSource(
+            self.ATTITUDES, tr("g_attitudes"), [compat.TYPE_VECTOR_POINT], optional=True))
+        self.addParameter(QgsProcessingParameterField(
+            self.ATT_DIP, tr("g_att_dip"), "dip", self.ATTITUDES, compat.FIELD_NUMERIC, optional=True))
+        self.addParameter(QgsProcessingParameterField(
+            self.ATT_DIR, tr("g_att_dir"), "dip_dir", self.ATTITUDES, compat.FIELD_NUMERIC, optional=True))
+        self.addParameter(QgsProcessingParameterRasterLayer(self.T_DEM, tr("g_dem"), optional=True))
+        self.addParameter(_advanced(QgsProcessingParameterBoolean(self.THICK_OVERWRITE, tr("g_thick_overwrite"),
+                                                                  False)))
         self.addParameter(
             QgsProcessingParameterNumber(self.SNAP, tr("g_snap"), compat.NUM_DOUBLE, 5.0, minValue=0.0)
         )
@@ -154,6 +177,7 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
         f_up = self.parameterAsString(parameters, self.UPPER, context)
         f_lo = self.parameterAsString(parameters, self.LOWER, context)
         f_side = existing_field(bsrc, self.parameterAsString(parameters, self.SIDE, context))
+        f_ct = existing_field(bsrc, self.parameterAsString(parameters, self.CONTACT, context))
 
         boundaries = []
         for feat in bsrc.getFeatures():
@@ -162,12 +186,14 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
                 continue
             up, lo = feat[f_up], feat[f_lo]
             side = feat[f_side] if f_side else ""
+            ct = feat[f_ct] if f_ct else "C"
             boundaries.append(
                 BoundaryLine(
                     g,
                     None if is_null(up) else str(up),
                     None if is_null(lo) else str(lo),
                     "" if is_null(side) else str(side),
+                    "C" if is_null(ct) else str(ct),
                 )
             )
 
@@ -211,11 +237,17 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
         f_tpl = existing_field(template, f_tpl) if template is not None else ""
         if template is not None and f_tpl:
             names = template.fields().names()
+            # a map made by this tool (field qa) passes on only what the user curates in it (names, thicknesses,
+            # style): its strat_order / series / kind were derived from older lines and are derived anew here
+            own = "qa" in [n.lower() for n in names]
+            keep = [n for n, _ in GEOLOGY_FIELDS if n in names and (not own or n in ("unit_name", "thick_m"))]
             for feat in template.getFeatures():
                 code = feat[f_tpl]
                 if is_null(code) or str(code) in tpl_attrs:
                     continue
-                tpl_attrs[str(code)] = {n: feat[n] for n, _ in GEOLOGY_FIELDS if n in names}
+                tpl_attrs[str(code)] = {n: feat[n] for n in keep}
+            if own:
+                feedback.pushInfo(tr("g_msg_template_own"))
             if template.renderer() is not None:
                 renderer = template.renderer().clone()
 
@@ -229,6 +261,58 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
             boundaries, faults, unit_points, dissolve=self.parameterAsBool(parameters, self.DISSOLVE, context)
         )
         order = stratigraphic_order(boundaries)
+        kinds, series = unit_kinds_and_series(boundaries, order)
+        for msg in boundary_warnings(boundaries, {p.unit for p in polys if p.unit}):
+            feedback.pushWarning(msg)
+
+        # true thickness of each unit from its top and base outcrops and the attitudes (structure contours,
+        # TT = VT cos dip), written to thick_m
+        thick = {}
+        asrc = self.parameterAsSource(parameters, self.ATTITUDES, context)
+        dem_l = self.parameterAsRasterLayer(parameters, self.T_DEM, context)
+        if asrc is not None and dem_l is not None and dem_l.providerType() == "gdal":
+            names = {n.lower(): n for n in asrc.fields().names()}
+
+            def pick(param, cands):
+                f = existing_field(asrc, self.parameterAsString(parameters, param, context))
+                return f or next((names[c] for c in cands if c in names), "")
+
+            fdip = pick(self.ATT_DIP, ("dip", "angle", "dip_angle", "傾角", "倾角"))
+            fdir = pick(self.ATT_DIR, ("dip_dir", "dipdir", "direct", "dip_direction", "azimuth", "傾向", "倾向"))
+            atts = []
+            if fdip and fdir:
+                xf = QgsCoordinateTransform(asrc.sourceCrs(), dem_l.crs(), context.transformContext())
+                for feat in asrc.getFeatures():
+                    g = feat.geometry()
+                    if g is None or g.isEmpty() or is_null(feat[fdip]) or is_null(feat[fdir]):
+                        continue
+                    try:
+                        dip, ddir = float(feat[fdip]), float(feat[fdir])
+                    except (TypeError, ValueError):
+                        continue
+                    if dip <= 0:
+                        continue
+                    g.transform(xf)
+                    p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
+                    atts.append((p.x(), p.y(), dip, ddir))
+            if atts:
+                bx = QgsCoordinateTransform(crs, dem_l.crs(), context.transformContext())
+                lines = []
+                for b in boundaries:
+                    if b.contact == "C" and b.upper and b.lower:
+                        g = QgsGeometry(b.geom)
+                        g.transform(bx)
+                        lines.append((g, b.upper, b.lower))
+                fts = []
+                for g0 in faults:
+                    g = QgsGeometry(g0)
+                    g.transform(bx)
+                    fts.append(g)
+                thick = unit_thicknesses_from_lines(lines, atts, DemGrid(dem_l.source()), fts)
+                if thick:
+                    feedback.pushInfo(tr("g_msg_thick", t=", ".join(
+                        "%s %.0f m" % (u, t) for u, (t, n) in sorted(thick.items()))))
+        overwrite = self.parameterAsBool(parameters, self.THICK_OVERWRITE, context)
 
         fields = geology_fields()
         sink, dest_id = self.parameterAsSink(
@@ -242,13 +326,16 @@ class BuildGeologyAlgorithm(QgsProcessingAlgorithm):
             geom = QgsGeometry(p.geom)
             geom.convertToMultiType()
             f.setGeometry(geom)
-            attrs = {"unit_code": p.unit, "unit_name": p.unit, "strat_order": order.get(p.unit), "kind": "sed"}
+            attrs = {"unit_code": p.unit, "unit_name": p.unit, "strat_order": order.get(p.unit),
+                     "series": series.get(p.unit), "kind": kinds.get(p.unit, "sed")}
             if p.unit is None:
                 n_un += 1
                 attrs = {}
             for k, v in tpl_attrs.get(p.unit, {}).items():
                 if not is_null(v):
                     attrs[k] = v
+            if p.unit in thick and (overwrite or is_null(attrs.get("thick_m"))):
+                attrs["thick_m"] = round(thick[p.unit][0], 1)
             for name, _ in GEOLOGY_FIELDS:
                 f[name] = attrs.get(name)
             f["qa"] = p.qa

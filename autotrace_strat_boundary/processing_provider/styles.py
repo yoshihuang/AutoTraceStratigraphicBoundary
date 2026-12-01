@@ -5,6 +5,7 @@ from qgis.core import (
     QgsFillSymbol,
     QgsLineSymbol,
     QgsPalLayerSettings,
+    QgsProperty,
     QgsProcessingLayerPostProcessorInterface,
     QgsRendererCategory,
     QgsVectorLayerSimpleLabeling,
@@ -37,15 +38,49 @@ def style_trace_layer(layer):
     if idx < 0:
         return
     values = sorted({str(v) for v in layer.uniqueValues(idx)})
+    has_contact = layer.fields().indexOf("contact") >= 0
+    style_prop = compat._enum("QgsSymbolLayer.Property.StrokeStyle", "QgsSymbolLayer.PropertyStrokeStyle")
+    width_prop = compat._enum("QgsSymbolLayer.Property.StrokeWidth", "QgsSymbolLayer.PropertyStrokeWidth")
     cats = []
     for i, v in enumerate(values):
         sym = QgsLineSymbol.createSimple(
             {"line_color": PALETTE[i % len(PALETTE)], "line_width": "0.6", "line_style": "dash"}
         )
+        if has_contact:
+            # C bedding: dashed, U overlap unconformity: solid, I inset unconformity: dotted
+            sl = sym.symbolLayer(0)
+            sl.setDataDefinedProperty(style_prop, QgsProperty.fromExpression(
+                "CASE WHEN \"contact\" = 'U' THEN 'solid' WHEN \"contact\" = 'I' THEN 'dot' ELSE 'dash' END"))
+            sl.setDataDefinedProperty(width_prop, QgsProperty.fromExpression(
+                "CASE WHEN \"contact\" IN ('U', 'I') THEN 0.9 ELSE 0.6 END"))
         cats.append(QgsRendererCategory(v, sym, v))
     layer.setRenderer(QgsCategorizedSymbolRenderer("unit_u", cats))
-    _line_label(layer, "\"unit_u\" || '/' || \"unit_d\"")
+    if has_contact:
+        _line_label(layer, "\"unit_u\" || '/' || coalesce(\"unit_d\", '') || "
+                           "CASE WHEN \"contact\" IN ('U', 'I') THEN ' (' || \"contact\" || ')' ELSE '' END")
+    else:
+        _line_label(layer, "\"unit_u\" || '/' || \"unit_d\"")
     layer.triggerRepaint()
+
+
+def style_check_layer(layer):
+    """Point check issues: red errors, orange warnings, blue notes; labelled with the check code."""
+    from qgis.core import QgsMarkerSymbol
+
+    from ..i18n import tr
+
+    cats = []
+    for key, color, size in (("error", "#d62728", "3.2"), ("warning", "#ff7f0e", "2.8"), ("info", "#1f77b4", "2.4")):
+        label = tr("q_sev_" + key)
+        sym = QgsMarkerSymbol.createSimple({"name": "circle", "color": "0,0,0,0", "outline_color": color,
+                                            "outline_width": "0.8", "size": size})
+        cats.append(QgsRendererCategory(label, sym, label))
+    layer.setRenderer(QgsCategorizedSymbolRenderer("severity", cats))
+    s = QgsPalLayerSettings()
+    s.fieldName = "\"check\" || CASE WHEN \"apply\" = 1 THEN ' ✓' WHEN \"apply\" = 2 THEN ' ✗' ELSE '' END"
+    s.isExpression = True
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(s))
+    layer.setLabelsEnabled(True)
 
 
 def style_geology_layer(layer, template_renderer=None):
@@ -85,6 +120,8 @@ class StylePostProcessor(QgsProcessingLayerPostProcessorInterface):
                 style_trace_layer(layer)
             elif self.kind == "geology":
                 style_geology_layer(layer, self.renderer)
+            elif self.kind == "check":
+                style_check_layer(layer)
         except Exception as e:  # styling must never fail the algorithm
             feedback.reportError(str(e))
 

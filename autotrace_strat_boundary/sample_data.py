@@ -1,10 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Save the bundled sample project (case.qgz + data.gpkg + DEM.tif, C19 oblique-slip fault) to a user folder."""
+"""Save the bundled sample projects to a user folder.
+
+case/case.qgz: oblique-slip fault displacing a plunging fold; case/c21/c21.qgz: angular unconformity and
+outliers; case/c22/c22.qgz: folds and a fault below an unconformity (both from geomap-workbench, 1.5).
+Every project opens zoomed to its layers.
+"""
 import os
 import zipfile
 
 from qgis.core import QgsSettings
-from qgis.PyQt.QtWidgets import QFileDialog, QMessageBox
+from qgis.PyQt.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from .i18n import tr
 
@@ -20,8 +25,13 @@ def _yes_no(parent, text):
 
 
 def extract_sample(target_dir, overwrite=True):
-    """Extract the sample zip into *target_dir*; return the path of the .qgz project."""
-    project = None
+    """Extract the sample zip into *target_dir*; return the main .qgz project (the shallowest one)."""
+    return extract_sample_projects(target_dir, overwrite)[0]
+
+
+def extract_sample_projects(target_dir, overwrite=True):
+    """Extract the sample zip into *target_dir*; return the .qgz projects, main project first."""
+    projects = []
     with zipfile.ZipFile(SAMPLE_ZIP) as z:
         root = os.path.realpath(target_dir)
         for info in z.infolist():
@@ -36,8 +46,9 @@ def extract_sample(target_dir, overwrite=True):
                 with z.open(info) as src, open(dest, "wb") as out:
                     out.write(src.read())
             if dest.lower().endswith((".qgz", ".qgs")):
-                project = dest
-    return project
+                projects.append(dest)
+    projects.sort(key=lambda p: (p.count(os.sep), p))
+    return projects or [None]
 
 
 def sample_root_name():
@@ -58,10 +69,29 @@ def download_sample_dialog(iface):
     if os.path.exists(target) and not _yes_no(parent, tr("sample_exists", path=target)):
         return
     try:
-        project = extract_sample(folder)
+        projects = [p for p in extract_sample_projects(folder) if p]
     except Exception as e:  # disk full, permission ...
         QMessageBox.critical(parent, tr("plugin_name"), tr("sample_error", err=e))
         return
-    if project and _yes_no(parent, tr("sample_done", path=target)):
-        if iface.newProject(True):  # asks to save the current project first
-            iface.addProject(project)
+    if not projects:
+        return
+    if len(projects) == 1:
+        if not _yes_no(parent, tr("sample_done", path=target)):
+            return
+        project = projects[0]
+    else:
+        names = [os.path.relpath(p, target) for p in projects]
+        item, ok = QInputDialog.getItem(parent, tr("plugin_name"), tr("sample_pick", path=target), names, 0, False)
+        if not ok:
+            return
+        project = projects[names.index(item)]
+    if iface.newProject(True):  # asks to save the current project first
+        iface.addProject(project)
+        zoom_to_layers(iface)
+
+
+def zoom_to_layers(iface):
+    """Zoom the map canvas to the full extent of the project's layers."""
+    canvas = iface.mapCanvas()
+    canvas.zoomToFullExtent()
+    canvas.refresh()

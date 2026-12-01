@@ -21,7 +21,10 @@ from qgis.PyQt.QtGui import QIcon
 
 from .. import compat
 from ..compat import is_null
-from ..core.tracer import METHOD_BLEND, METHOD_INDIVIDUAL, BoundaryTracer, DemGrid, OutcropPoint
+from ..core.tracer import (CONTACT_C, CONTACT_I, CONTACT_U, METHOD_BLEND, METHOD_INDIVIDUAL, BoundaryTracer,
+                            DemGrid, OutcropPoint, parse_contact)
+from ..core import point_check as pc
+from ..core.geom_utils import line_parts, polyline_xy
 from ..i18n import tr
 from .styles import StylePostProcessor
 
@@ -50,6 +53,7 @@ def output_fields():
     fields.append(compat.field_string("pt_ids", 254))
     fields.append(compat.field_string("method", 12))
     fields.append(compat.field_double("length_m"))
+    fields.append(compat.field_string("contact", 1))
     return fields
 
 
@@ -61,6 +65,8 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
     UPPER = "UPPER_FIELD"
     LOWER = "LOWER_FIELD"
     OVERTURNED = "OVERTURNED_FIELD"
+    CONTACT = "CONTACT_FIELD"
+    FIT = "FIT_UNCONFORMITY"
     DEM = "DEM"
     BAND = "DEM_BAND"
     FAULTS = "FAULTS"
@@ -70,7 +76,13 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
     GAP = "CONNECT_GAP"
     KEEP_ALL = "KEEP_ALL_BRANCHES"
     MIN_LEN = "MIN_LENGTH"
+    DERIVE = "DERIVE_MISSING"
+    FOLDS = "FOLDS"
+    THICK_LAYER = "THICKNESS_LAYER"
+    THICK_UNIT = "THICKNESS_UNIT_FIELD"
+    THICK_FIELD = "THICKNESS_FIELD"
     OUTPUT = "OUTPUT"
+    SUBCROP = "SUBCROP"
 
     def name(self):
         return "tracestratboundary"
@@ -123,6 +135,12 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
                 self.OVERTURNED, tr("p_overturned"), "overturned", self.POINTS, compat.FIELD_ANY, optional=True
             )
         )
+        self.addParameter(
+            QgsProcessingParameterField(
+                self.CONTACT, tr("p_contact"), "contact", self.POINTS, compat.FIELD_ANY, optional=True
+            )
+        )
+        self.addParameter(QgsProcessingParameterBoolean(self.FIT, tr("p_fit"), True))
         self.addParameter(QgsProcessingParameterRasterLayer(self.DEM, tr("p_dem")))
         self.addParameter(QgsProcessingParameterBand(self.BAND, tr("p_band"), 1, self.DEM))
         self.addParameter(
@@ -164,8 +182,28 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
                 )
             )
         )
+        self.addParameter(QgsProcessingParameterFeatureSource(
+            self.FOLDS, tr("p_folds"), [compat.TYPE_VECTOR_LINE], optional=True))
+        self.addParameter(QgsProcessingParameterBoolean(self.DERIVE, tr("p_derive"), False))
+        self.addParameter(
+            _advanced(QgsProcessingParameterFeatureSource(
+                self.THICK_LAYER, tr("p_thick_layer"), [compat.TYPE_VECTOR_POLYGON], optional=True))
+        )
+        self.addParameter(
+            _advanced(QgsProcessingParameterField(
+                self.THICK_UNIT, tr("p_thick_unit"), "unit_code", self.THICK_LAYER, compat.FIELD_ANY, optional=True))
+        )
+        self.addParameter(
+            _advanced(QgsProcessingParameterField(
+                self.THICK_FIELD, tr("p_thick_field"), "thick_m", self.THICK_LAYER, compat.FIELD_NUMERIC,
+                optional=True))
+        )
         self.addParameter(
             QgsProcessingParameterFeatureSink(self.OUTPUT, tr("p_out_lines"), compat.TYPE_VECTOR_LINE)
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(self.SUBCROP, tr("p_out_subcrop"), compat.TYPE_VECTOR_LINE,
+                                              optional=True, createByDefault=False)
         )
 
     def processAlgorithm(self, parameters, context, feedback):  # noqa: N802
@@ -187,17 +225,30 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
         f_up = self.parameterAsString(parameters, self.UPPER, context)
         f_lo = self.parameterAsString(parameters, self.LOWER, context)
         f_ov = existing_field(source, self.parameterAsString(parameters, self.OVERTURNED, context))
+        f_ct = existing_field(source, self.parameterAsString(parameters, self.CONTACT, context))
+        fit = self.parameterAsBool(parameters, self.FIT, context)
 
         xf = QgsCoordinateTransform(source.sourceCrs(), crs, context.transformContext())
-        points = []
+        points, qc_pts = [], []
         for feat in source.getFeatures():
             g = feat.geometry()
             if g is None or g.isEmpty():
                 continue
             vals = [feat[f_dip], feat[f_az], feat[f_up], feat[f_lo]]
-            if any(is_null(v) for v in vals):
+            contact = parse_contact(None if not f_ct or is_null(feat[f_ct]) else feat[f_ct])
+            unconf = contact in (CONTACT_U, CONTACT_I)
+            # unconformity points may come without an attitude: it is fitted (or horizontal)
+            no_att = is_null(vals[0]) or is_null(vals[1])
+            if any(is_null(v) for v in vals[2:]) or (no_att and not unconf):
                 feedback.pushWarning(tr("msg_point_skipped", fid=feat.id()))
+                qc_pts.append(None)
                 continue
+            if str(vals[2]).strip() == str(vals[3]).strip():
+                feedback.pushWarning(tr("msg_point_same_unit", fid=feat.id(), unit=vals[2]))
+                continue
+            if no_att:
+                vals[0], vals[1] = 0.0, 0.0
+            to_fit = unconf and fit and (no_att or float(vals[0]) == 0.0)
             g.transform(xf)
             p = g.asPoint() if not g.isMultipart() else g.asMultiPoint()[0]
             az = float(vals[1]) + (90.0 if strike else 0.0)
@@ -208,8 +259,14 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
                 except (TypeError, ValueError):
                     ov = str(feat[f_ov]).strip().lower() in ("y", "yes", "true", "t")
             points.append(
-                OutcropPoint(feat.id(), p.x(), p.y(), float(vals[0]), az, str(vals[2]), str(vals[3]), ov)
+                OutcropPoint(feat.id(), p.x(), p.y(), float(vals[0]), az, str(vals[2]), str(vals[3]), ov,
+                             contact=contact, fit=to_fit)
             )
+            qc_pts.append(pc.Pt(feat.id(), p.x(), p.y(), None if no_att else float(vals[0]),
+                                None if no_att else az, str(vals[2]), str(vals[3]),
+                                contact if f_ct and not is_null(feat[f_ct]) else None, ov))
+        n_ct = {c: sum(1 for q in points if q.contact == c) for c in (CONTACT_C, CONTACT_U, CONTACT_I)}
+        feedback.pushInfo(tr("msg_contacts", c=n_ct[CONTACT_C], u=n_ct[CONTACT_U], i=n_ct[CONTACT_I]))
 
         faults = []
         fsrc = self.parameterAsSource(parameters, self.FAULTS, context)
@@ -222,7 +279,53 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
                 g.transform(fx)
                 faults.append(g)
 
+        thickness = {}
+        tsrc = self.parameterAsSource(parameters, self.THICK_LAYER, context)
+        if tsrc is not None:
+            fu = existing_field(tsrc, self.parameterAsString(parameters, self.THICK_UNIT, context))
+            ft = existing_field(tsrc, self.parameterAsString(parameters, self.THICK_FIELD, context))
+            if fu and ft:
+                for feat in tsrc.getFeatures():
+                    if not is_null(feat[fu]) and not is_null(feat[ft]):
+                        try:
+                            if float(feat[ft]) > 0:
+                                thickness[str(feat[fu])] = float(feat[ft])
+                        except (TypeError, ValueError):
+                            pass
+
+        fold_axes = []
+        osrc = self.parameterAsSource(parameters, self.FOLDS, context)
+        if osrc is not None:
+            ox = QgsCoordinateTransform(osrc.sourceCrs(), crs, context.transformContext())
+            for feat in osrc.getFeatures():
+                g = feat.geometry()
+                if g is not None and not g.isEmpty():
+                    g.transform(ox)
+                    fold_axes.append(g)
+
         dem = DemGrid(dem_layer.source(), self.parameterAsInt(parameters, self.BAND, context))
+        # quick check of the points (no stratigraphic table): point the user to the check tool
+        try:
+            qc = pc.check_points([q for q in qc_pts if q is not None], None, dem.sample,
+                                 [[(v.x(), v.y()) for v in polyline_xy(part)] for g in faults for part in line_parts(g)],
+                                 [[(v.x(), v.y()) for v in polyline_xy(part)] for g in fold_axes
+                                  for part in line_parts(g)])
+            bad = {}
+            for it in qc:
+                if it.severity != pc.SEV_INFO:
+                    bad.setdefault(it.fid, set()).add(it.code)
+            n_skip = sum(1 for q in qc_pts if q is None)
+            if bad or n_skip:
+                codes = {}
+                for cs in bad.values():
+                    for c in cs:
+                        codes[c] = codes.get(c, 0) + 1
+                if n_skip:
+                    codes["A1"] = codes.get("A1", 0) + n_skip
+                feedback.pushWarning(tr("q_trace_warn", n=len(bad) + n_skip,
+                                        c=", ".join("%s %d" % kv for kv in sorted(codes.items()))))
+        except Exception as e:  # the check must never stop the tracing
+            feedback.pushInfo("point check skipped: %s" % e)
         tracer = BoundaryTracer(
             dem,
             faults,
@@ -233,6 +336,11 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
             keep_all_branches=self.parameterAsBool(parameters, self.KEEP_ALL, context),
             min_length=self.parameterAsDouble(parameters, self.MIN_LEN, context),
             feedback=feedback,
+            fit_unconformities=fit,
+            derive=self.parameterAsBool(parameters, self.DERIVE, context),
+            thickness=thickness,
+            fold_axes=fold_axes,
+            subcrop=self.SUBCROP in parameters and parameters[self.SUBCROP] is not None,
         )
         results = tracer.run(points)
 
@@ -256,6 +364,7 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
                     ",".join(str(p.fid) for p in r.points)[:254],
                     r.method,
                     r.geom.length(),
+                    r.contact,
                 ]
             )
             sink.addFeature(f, compat.FAST_INSERT)
@@ -263,4 +372,17 @@ class TraceBoundaryAlgorithm(QgsProcessingAlgorithm):
 
         if context.willLoadLayerOnCompletion(dest_id):
             context.layerToLoadOnCompletionDetails(dest_id).setPostProcessor(StylePostProcessor.create("trace"))
-        return {self.OUTPUT: dest_id}
+        out = {self.OUTPUT: dest_id}
+        sfields = QgsFields()
+        sfields.append(compat.field_string("unit_u", 20))
+        sfields.append(compat.field_string("unit_d", 20))
+        sfields.append(compat.field_string("cover", 20))
+        ssink, sdest = self.parameterAsSink(parameters, self.SUBCROP, context, sfields, compat.WKB_LINESTRING, crs)
+        if ssink is not None:
+            for g, up, lo, cover in tracer.subcrops:
+                f = QgsFeature(sfields)
+                f.setGeometry(g)
+                f.setAttributes([up, lo, cover])
+                ssink.addFeature(f, compat.FAST_INSERT)
+            out[self.SUBCROP] = sdest
+        return out

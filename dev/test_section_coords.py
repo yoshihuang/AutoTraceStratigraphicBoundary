@@ -10,7 +10,8 @@ import processing
 from autotrace_strat_boundary.processing_provider.provider import AutoTraceStratProvider
 PROV = AutoTraceStratProvider(); QgsApplication.processingRegistry().addProvider(PROV)
 from autotrace_strat_boundary.core.model_inputs import read_topography
-SAMPLE = os.path.join(os.path.dirname(HERE), "case")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sample_paths import SAMPLE  # noqa: E402  (dev/out/sample, from data/case_sample.zip)
 QgsProject.instance().read(os.path.join(SAMPLE, "case.qgz"))
 P = {l.name(): l for l in QgsProject.instance().mapLayers().values()}
 secs = QgsVectorLayer("LineString?crs=EPSG:3826&field=name:string", "secs", "memory")

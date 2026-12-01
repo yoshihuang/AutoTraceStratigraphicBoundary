@@ -22,14 +22,18 @@ STRINGS = {
         "zh_CN": "层系字段（数字大＝不整合之上）", "ja": "層群フィールド（大きい＝不整合の上）"},
     "m_thick": {"en": "Thickness field (m)", "zh_TW": "厚度欄位（m）", "zh_CN": "厚度字段（m）", "ja": "層厚フィールド（m）"},
     "m_kind": {
-        "en": "Kind field (sed / ign)", "zh_TW": "岩類欄位（sed 沉積／ign 火成）",
-        "zh_CN": "岩类字段（sed 沉积／ign 火成）", "ja": "岩種フィールド（sed 堆積／ign 火成）"},
+        "en": "Kind field (sed / ign / fill = valley fill)", "zh_TW": "岩類欄位（sed 沉積／ign 火成／fill 河谷填充）",
+        "zh_CN": "岩类字段（sed 沉积／ign 火成／fill 河谷充填）", "ja": "岩種フィールド（sed 堆積／ign 火成／fill 谷埋め）"},
     "m_fdip": {"en": "Fault dip field", "zh_TW": "斷層傾角欄位", "zh_CN": "断层倾角字段", "ja": "断層傾斜フィールド"},
     "m_fdipdir": {
         "en": "Fault dip direction field", "zh_TW": "斷層傾向欄位", "zh_CN": "断层倾向字段", "ja": "断層傾斜方位フィールド"},
     "m_fdefault": {
-        "en": "Fault dip when no value (°)", "zh_TW": "無資料時的斷層傾角（°）",
-        "zh_CN": "无数据时的断层倾角（°）", "ja": "値がない場合の断層傾斜（°）"},
+        "en": "Dip of a normal fault when no value (°; also faults of unknown type)",
+        "zh_TW": "無資料時的正斷層傾角（°；類型不明者亦同）",
+        "zh_CN": "无数据时的正断层倾角（°；类型不明者亦同）", "ja": "値がない場合の正断層の傾斜（°、種類不明も同じ）"},
+    "m_fdefault_rev": {
+        "en": "Dip of a reverse / thrust fault when no value (°)", "zh_TW": "無資料時的逆斷層傾角（°）",
+        "zh_CN": "无数据时的逆断层倾角（°）", "ja": "値がない場合の逆断層の傾斜（°）"},
     "m_att": {
         "en": "Attitude points 1 (optional, e.g. bedding)", "zh_TW": "位態點位 1（選填，如 bedding）",
         "zh_CN": "产状点位 1（可选，如 bedding）", "ja": "姿勢点 1（任意、例：bedding）"},
@@ -54,8 +58,22 @@ STRINGS = {
         "en": "Model depth below the lowest ground (0 = auto)", "zh_TW": "模型底部深度（自最低地表起算，0＝自動）",
         "zh_CN": "模型底部深度（自最低地表起算，0＝自动）", "ja": "最低地表からのモデル深さ（0＝自動）"},
     "m_usethick": {
-        "en": "Use the unit thicknesses as interface spacing", "zh_TW": "以地層厚度作為界面間距",
-        "zh_CN": "以地层厚度作为界面间距", "ja": "層厚を境界面の間隔に使う"},
+        "en": "Use the unit thicknesses (thick_m) as interface spacing; nothing is drawn below the base of the "
+              "oldest unit", "zh_TW": "以地層厚度（thick_m）作為界面間距；最老地層底部以下不繪製",
+        "zh_CN": "以地层厚度（thick_m）作为界面间距；最老地层底部以下不绘制",
+        "ja": "層厚（thick_m）を境界面の間隔に使う。最古の地層の基底より下は描かない"},
+    "m_contact_lines": {
+        "en": "Boundary lines with upper / lower units (optional; contacts not shown by any data are not drawn in "
+              "the sections)",
+        "zh_TW": "地層邊界預判線（選填，含上下地層；沒有資料顯示的地層接觸不繪於剖面）",
+        "zh_CN": "地层边界预判线（可选，含上下地层；没有数据显示的地层接触不绘于剖面）",
+        "ja": "地層境界線（任意、上下の地層付き。データで確認できない接触は断面に描かない）"},
+    "m_msg_unknown_contacts": {
+        "en": "Contacts no data shows (no map contact off the faults, boundary point or borehole): {p}. In the sections "
+              "they are not drawn, nor the units below them.",
+        "zh_TW": "沒有資料顯示的地層接觸（地質圖上無斷層以外的共用界線，也無界線點或鑽孔）：{p}。剖面中不繪製這些接觸及其下方的地層。",
+        "zh_CN": "没有数据显示的地层接触（地质图上无断层以外的共用界线，也无界线点或钻孔）：{p}。剖面中不绘制这些接触及其下方的地层。",
+        "ja": "データで確認できない地層の接触（断層以外の共有境界・境界点・ボーリングがない）：{p}。断面ではこの接触とその下の地層を描きません。"},
     "m_cad": {"en": "3D CAD formats", "zh_TW": "3D CAD 格式", "zh_CN": "3D CAD 格式", "ja": "3D CAD 形式"},
     "m_open": {
         "en": "Open the 3D viewer when finished", "zh_TW": "完成後開啟 3D 檢視器",
@@ -186,9 +204,70 @@ STRINGS.update({
         "zh_CN": "3D CAD 文件－STL（每个地层一个文件）", "ja": "3D CAD ファイル－STL（地層ごとに 1 ファイル）"},
     "m_out_html": {
         "en": "3D viewer (HTML)", "zh_TW": "3D 檢視器（HTML）", "zh_CN": "3D 查看器（HTML）", "ja": "3D ビューア（HTML）"},
+    "m_msg_skip_unconf": {
+        "en": "{layer}: {n} unconformity points (contact U / I) not used as bedding attitudes",
+        "zh_TW": "{layer}：{n} 個不整合點位（contact U／I）不作為層理位態",
+        "zh_CN": "{layer}：{n} 个不整合点位（contact U／I）不作为层理产状",
+        "ja": "{layer}：不整合点（contact U／I）{n} 点は層理姿勢として使用しません"},
+    "m_msg_eroded": {
+        "en": "Map conditioning of {n} unconformities: a younger series is absent where the map shows older units",
+        "zh_TW": "不整合的地圖約束 {n} 處：地質圖上出露較老地層之處，不會有較新的序列",
+        "zh_CN": "不整合的地图约束 {n} 处：地质图上出露较老地层之处，不会有较新的序列",
+        "ja": "不整合の地図拘束 {n} 件：地質図で古い地層が露出する所には新しい系列はありません"},
+    "m_msg_fault_merge": {
+        "en": "Faults: {n} pieces merged into {m} faults (same name, joined end to end)",
+        "zh_TW": "斷層：{n} 段合併為 {m} 條（同名且首尾相接）",
+        "zh_CN": "断层：{n} 段合并为 {m} 条（同名且首尾相接）",
+        "ja": "断層：{n} 本の線分を {m} 本に統合（同名で端点が接するもの）"},
+    "m_boreholes": {
+        "en": "Borehole contacts (optional; one point per contact: depth or elevation, upper and lower unit)",
+        "zh_TW": "鑽孔地層界面（選填；每筆一個界面：深度或高程、上下地層）",
+        "zh_CN": "钻孔地层界面（可选；每笔一个界面：深度或高程、上下地层）",
+        "ja": "ボーリングの地層境界（任意、1 点 1 境界：深度または標高、上下の地層）"},
+    "m_bh_depth": {"en": "Depth below the collar (m)", "zh_TW": "孔口下深度（m）", "zh_CN": "孔口下深度（m）",
+                   "ja": "孔口からの深度（m）"},
+    "m_bh_elev": {"en": "Elevation of the contact (m, instead of depth)", "zh_TW": "界面高程（m，取代深度）",
+                  "zh_CN": "界面高程（m，取代深度）", "ja": "境界の標高（m、深度の代わり）"},
+    "m_bh_upper": {"en": "Upper (younger) unit", "zh_TW": "上部（較新）地層", "zh_CN": "上部（较新）地层",
+                   "ja": "上位（新しい）地層"},
+    "m_bh_lower": {"en": "Lower (older) unit", "zh_TW": "下部（較老）地層", "zh_CN": "下部（较老）地层",
+                   "ja": "下位（古い）地層"},
+    "m_msg_boreholes": {"en": "Borehole contacts used: {n}", "zh_TW": "使用鑽孔界面 {n} 筆",
+                        "zh_CN": "使用钻孔界面 {n} 笔", "ja": "使用したボーリング境界：{n}"},
+    "m_msg_fault_rules": {
+        "en": "Faults {n}: downthrow side (younger units) read from the map for {s}; dip direction derived for {d} "
+              "(normal: towards the downthrow side, reverse: towards the upthrow side); missing dips {dn}° normal / "
+              "{dr}° reverse; offsets opposite to the map are not used",
+        "zh_TW": "斷層 {n} 條：由地質圖判定下落側（較年輕地層側）{s} 條；推定傾向 {d} 條（正斷層傾向下落側、逆斷層傾向上升側）；"
+                 "無傾角者正斷層 {dn}°、逆斷層 {dr}°；與地質圖錯動方向相反的錯移不採用",
+        "zh_CN": "断层 {n} 条：由地质图判定下降盘（较年轻地层侧）{s} 条；推定倾向 {d} 条（正断层倾向下降盘、逆断层倾向上升盘）；"
+                 "无倾角者正断层 {dn}°、逆断层 {dr}°；与地质图错动方向相反的错移不采用",
+        "ja": "断層 {n} 本：地質図から落ち側（若い地層の側）を判定 {s} 本、傾斜方位を推定 {d} 本（正断層は落ち側、逆断層は"
+              "上がり側へ傾斜）。傾斜なしは正断層 {dn}°・逆断層 {dr}°。地質図と逆向きの変位は使わない"},
+    "m_msg_fault_covered": {
+        "en": "Faults: {n} end(s) at an overlap unconformity extended beneath the cover (the fault still offsets the older units)",
+        "zh_TW": "斷層：{n} 個止於覆蓋不整合的端點延伸至覆蓋層下方（斷層仍錯動較老地層）",
+        "zh_CN": "断层：{n} 个止于覆盖不整合的端点延伸至覆盖层下方（断层仍错动较老地层）",
+        "ja": "断層：被覆不整合で止まる端点 {n} 個を被覆層の下へ延長（古い地層は断層で変位）"},
+    "m_msg_fills": {
+        "en": "Valley-fill units (kind = fill, inset unconformity): {units}",
+        "zh_TW": "河谷填充地層（kind = fill，嵌入不整合）：{units}",
+        "zh_CN": "河谷充填地层（kind = fill，嵌入不整合）：{units}",
+        "ja": "谷埋め地層（kind = fill、嵌入不整合）：{units}"},
     "m_msg_folds": {
-        "en": "Folds {n}: {p} hinge constraints added", "zh_TW": "褶皺 {n} 條：加入 {p} 個樞紐位態條件",
-        "zh_CN": "褶皱 {n} 条：加入 {p} 个枢纽产状条件", "ja": "褶曲 {n} 本：ヒンジ条件 {p} 点を追加"},
+        "en": "Folds {n}: {p} hinge / limb constraints added", "zh_TW": "褶皺 {n} 條：加入 {p} 個樞紐 / 翼部位態條件",
+        "zh_CN": "褶皱 {n} 条：加入 {p} 个枢纽 / 翼部产状条件", "ja": "褶曲 {n} 本：ヒンジ・翼の条件 {p} 点を追加"},
+    "m_msg_fold_limbs": {
+        "en": "{n} folds with a known type (anticline / syncline, from the type, name or note): limbs dip away from "
+              "anticlines and towards synclines, with the dip of the attitudes on each limb (no attitudes: no limb constraint)",
+        "zh_TW": "{n} 條褶皺可判定類型（由類型、名稱或備註判斷背斜 / 向斜）：背斜兩翼向外傾、向斜兩翼向軸傾"
+                 "（傾角取該翼的位態，無位態則不加翼部約束）",
+        "zh_CN": "{n} 条褶皱可判定类型（由类型、名称或备注判断背斜 / 向斜）：背斜两翼向外倾、向斜两翼向轴倾"
+                 "（倾角取该翼的产状，无产状则不加翼部约束）",
+        "ja": "{n} 本の褶曲は種類が判明（種類・名称・備考から背斜 / 向斜を判定）：背斜の翼は外側へ、向斜の翼は軸へ傾斜"
+              "（傾斜はその翼の走向傾斜、なければ翼の条件なし）"},
+    "m_fold_anticline": {"en": "anticline", "zh_TW": "背斜", "zh_CN": "背斜", "ja": "背斜"},
+    "m_fold_syncline": {"en": "syncline", "zh_TW": "向斜", "zh_CN": "向斜", "ja": "向斜"},
     "m_done_bar": {
         "en": "{n} files written to {folder}", "zh_TW": "已輸出 {n} 個檔案至 {folder}",
         "zh_CN": "已输出 {n} 个文件至 {folder}", "ja": "{n} 個のファイルを {folder} に出力しました"},

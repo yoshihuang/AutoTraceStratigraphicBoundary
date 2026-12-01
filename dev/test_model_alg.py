@@ -8,7 +8,8 @@ from processing.core.Processing import Processing; Processing.initialize()
 import processing
 from autotrace_strat_boundary.processing_provider.provider import AutoTraceStratProvider
 PROV = AutoTraceStratProvider(); QgsApplication.processingRegistry().addProvider(PROV)
-SAMPLE = os.path.join(os.path.dirname(HERE), "case")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from sample_paths import SAMPLE  # noqa: E402  (dev/out/sample, from data/case_sample.zip)
 QgsProject.instance().read(os.path.join(SAMPLE, "case.qgz"))
 P = {l.name(): l for l in QgsProject.instance().mapLayers().values()}
 OUT = sys.argv[1]
