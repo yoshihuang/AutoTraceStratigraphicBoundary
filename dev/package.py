@@ -13,6 +13,12 @@ EXCLUDE_EXT = {".pyc", ".pyo"}
 meta = configparser.ConfigParser()
 meta.read(os.path.join(SRC, "metadata.txt"), encoding="utf-8")
 version = meta["general"]["version"]
+# plugins.qgis.org reads metadata.txt with ConfigParser interpolation: a bare % (e.g. "98.7 %") is rejected there
+for key in meta["general"]:
+    try:
+        meta["general"][key]
+    except configparser.Error as e:
+        sys.exit("metadata.txt: %s cannot be read by plugins.qgis.org (write 'percent' instead of %%): %s" % (key, e))
 for key in ("name", "qgisMinimumVersion", "description", "about", "version", "author", "email", "repository"):
     if not meta["general"].get(key):
         sys.exit("metadata.txt: missing %s" % key)
