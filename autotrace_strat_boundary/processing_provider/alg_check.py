@@ -9,7 +9,6 @@ from qgis.core import (
     QgsFields,
     QgsGeometry,
     QgsPointXY,
-    QgsProcessing,
     QgsProcessingAlgorithm,
     QgsProcessingException,
     QgsProcessingParameterBand,
@@ -194,7 +193,7 @@ class CheckPointsAlgorithm(_PointFields, QgsProcessingAlgorithm):
                                                                  minValue=0.0)))
         self.addParameter(_advanced(QgsProcessingParameterNumber(self.MISFIT, tr("q_misfit"), compat.NUM_DOUBLE,
                                                                  80.0, minValue=1.0)))
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, tr("q_output"), QgsProcessing.TypeVectorPoint))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, tr("q_output"), compat.TYPE_VECTOR_POINT))
 
     def processAlgorithm(self, parameters, context, feedback):  # noqa: N802
         source = self.parameterAsSource(parameters, self.POINTS, context)
@@ -360,7 +359,7 @@ class ApplyFixesAlgorithm(_PointFields, QgsProcessingAlgorithm):
     def initAlgorithm(self, config=None):  # noqa: N802
         self._add_point_params(overturned=False)
         self.addParameter(QgsProcessingParameterFeatureSource(self.ISSUES, tr("q_issues"), [compat.TYPE_VECTOR_ANY]))
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, tr("q_fixed"), QgsProcessing.TypeVectorPoint))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, tr("q_fixed"), compat.TYPE_VECTOR_POINT))
 
     def processAlgorithm(self, parameters, context, feedback):  # noqa: N802
         source = self.parameterAsSource(parameters, self.POINTS, context)
